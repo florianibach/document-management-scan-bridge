@@ -51,6 +51,7 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
 {
     private string? profileId;
     private readonly SemaphoreSlim mutex = new(1, 1);
+    private readonly SemaphoreSlim uploadMutex = new(1, 1);
     public ScanBatchSnapshot? Current { get; private set; }
     public event Action? Changed;
 
@@ -93,6 +94,9 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
 
     public async Task UploadAsync(Guid documentId, CancellationToken token = default)
     {
+        if (!await uploadMutex.WaitAsync(0, token)) return;
+        try
+        {
         var document = Find(documentId);
         if (document.State == BatchDocumentState.Uploaded) return;
         if (document.State != BatchDocumentState.Ready) await CreatePdfAsync(documentId, token);
@@ -101,9 +105,11 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
         try
         {
             var result = await processor.UploadAsync(Current!.SessionId, Find(documentId), token);
-            await MutateAsync(documentId, value => value with { State = result.Succeeded ? BatchDocumentState.Uploaded : BatchDocumentState.Failed, Message = result.Message, TaskId = result.TaskId, Failure = result.Failure, DiagnosticId = result.DiagnosticId }, token);
+            await MutateAsync(documentId, value => value with { State = result.Succeeded ? BatchDocumentState.Uploaded : BatchDocumentState.Failed, Message = result.Message, TaskId = result.TaskId, Failure = result.Failure, DiagnosticId = result.DiagnosticId }, CancellationToken.None);
         }
-        catch (OperationCanceledException) { await SetStateAsync(documentId, BatchDocumentState.Failed, "Upload cancelled; the PDF remains available for retry.", CancellationToken.None); }
+        catch (OperationCanceledException) { await SetStateAsync(documentId, BatchDocumentState.Failed, "Upload cancelled. Paperless may already have accepted the document; check Paperless before retrying.", CancellationToken.None); }
+        }
+        finally { uploadMutex.Release(); }
     }
 
     public Task DismissUploadErrorAsync(Guid documentId, CancellationToken token = default) =>

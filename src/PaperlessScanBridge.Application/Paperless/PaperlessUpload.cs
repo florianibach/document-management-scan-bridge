@@ -48,7 +48,7 @@ public sealed class PaperlessUploadWorkflow(IPaperlessClient client) : IPaperles
             Set(new(request.SessionId, result.Succeeded ? PaperlessUploadState.Accepted : PaperlessUploadState.Failed,
                 result.Succeeded ? 100 : Current?.ProgressPercent ?? 0, result.Message, result.TaskId, result.Failure, result.DiagnosticId));
         }
-        catch (OperationCanceledException) { Set(new(request.SessionId, PaperlessUploadState.Cancelled, Current?.ProgressPercent ?? 0, "Upload cancelled; the PDF remains available for another attempt.")); }
+        catch (OperationCanceledException) { Set(new(request.SessionId, PaperlessUploadState.Cancelled, Current?.ProgressPercent ?? 0, "Upload cancelled. Paperless may already have accepted the document; check Paperless before retrying.")); }
         finally { active?.Dispose(); active = null; }
     }
 
