@@ -34,6 +34,47 @@ public sealed class PaperlessClientTests : IDisposable
     public async Task ConnectivityDistinguishesHttpFailures(HttpStatusCode status, PaperlessFailure expected)
     { var result = await Create(new Handler(status)).CheckConnectivityAsync(); Assert.Equal(expected, result.Failure); }
 
+    [Fact]
+    public async Task LoadsEveryMetadataPage()
+    {
+        var handler = new PaginationHandler();
+        var result = await Create(handler).GetMetadataAsync();
+        Assert.True(result.Result.Succeeded);
+        Assert.Equal(new[] { "Alpha", "Zeta" }, result.Metadata!.Tags.Select(x => x.Name));
+        Assert.Equal(7, handler.Calls);
+    }
+
+    [Theory]
+    [InlineData("http://evil.example/api/tags/?page=2")]
+    [InlineData("http://paperless/api/tags/?page_size=100000")]
+    public async Task RejectsCrossOriginOrCyclicPagination(string next)
+    {
+        var handler = new PaginationHandler(next);
+        var result = await Create(handler).GetMetadataAsync();
+        Assert.False(result.Result.Succeeded);
+        Assert.Equal(PaperlessFailure.InvalidResponse, result.Result.Failure);
+        Assert.True(handler.Calls <= 6);
+    }
+
+    private sealed class PaginationHandler(string? tagNext = null) : HttpMessageHandler
+    {
+        public int Calls { get; private set; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Calls++;
+            var uri = request.RequestUri!;
+            string body;
+            if (uri.AbsolutePath.Contains("documents")) body = "{\"results\":[]}";
+            else if (uri.Query.Contains("page=2")) body = "{\"next\":null,\"results\":[{\"id\":2,\"name\":\"Alpha\"}]}";
+            else
+            {
+                var next = uri.AbsolutePath.Contains("tags") && tagNext is not null ? tagNext : $"{uri.AbsolutePath}?page=2";
+                body = System.Text.Json.JsonSerializer.Serialize(new { next, results = new[] { new { id = 1, name = "Zeta" } } });
+            }
+            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json") });
+        }
+    }
+
     private PaperlessClient Create(HttpMessageHandler handler) => new(new HttpClient(handler) { BaseAddress = new("http://paperless/") }, new ConfigurationStub(), new() { Path = root }, NullLogger<PaperlessClient>.Instance);
     private sealed class ConfigurationStub : IProfileServiceConfigurationService
     {

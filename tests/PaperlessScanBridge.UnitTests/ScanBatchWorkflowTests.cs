@@ -93,6 +93,37 @@ public sealed class ScanBatchWorkflowTests
     }
 
     [Fact]
+    public async Task ConcurrentUploadRequestsSendOnlyOnce()
+    {
+        var processor = new BlockingProcessor();
+        var workflow = new ScanBatchWorkflow(new Store(), processor);
+        await workflow.LoadAsync(new(Guid.NewGuid(), Pages(1)), "owner");
+        var id = workflow.Current!.Documents[0].Id;
+        var first = workflow.UploadAsync(id);
+        await processor.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await workflow.UploadAsync(id);
+        Assert.Equal(1, processor.UploadCalls);
+        processor.Release.SetResult();
+        await first;
+        Assert.Equal(BatchDocumentState.Uploaded, workflow.Current!.Documents[0].State);
+    }
+
+    private sealed class BlockingProcessor : IScanBatchProcessor
+    {
+        public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int UploadCalls { get; private set; }
+        public Task CreatePdfAsync(Guid sessionId, BatchDocument document, CancellationToken token) => Task.CompletedTask;
+        public async Task<PaperlessResult> UploadAsync(Guid sessionId, BatchDocument document, CancellationToken token)
+        {
+            UploadCalls++;
+            Started.SetResult();
+            await Release.Task.WaitAsync(token);
+            return new(true, "accepted", TaskId: "task");
+        }
+    }
+
+    [Fact]
     public async Task StoreSeparatesProfilesDuringRecovery()
     {
         var store = new Store(); var session = Guid.NewGuid(); var pages = Pages(2);

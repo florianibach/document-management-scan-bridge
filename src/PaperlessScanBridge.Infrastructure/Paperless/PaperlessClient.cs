@@ -63,22 +63,36 @@ public sealed class PaperlessClient(HttpClient http, IProfileServiceConfiguratio
             using var response = await SendAsync(options, HttpMethod.Post, "api/documents/post_document/", content, cancellationToken);
             if (!response.IsSuccessStatusCode) return Failure(response.StatusCode);
             var taskId = (await response.Content.ReadAsStringAsync(cancellationToken)).Trim().Trim('"');
-            if (string.IsNullOrWhiteSpace(taskId)) return Failure(PaperlessFailure.InvalidResponse, "Paperless returned an invalid upload acceptance response. The document was not marked as sent.");
+            if (string.IsNullOrWhiteSpace(taskId)) return Failure(PaperlessFailure.InvalidResponse, "Paperless returned an invalid acceptance response. Check Paperless before retrying; the document may already have been accepted.");
             logger.LogInformation("Paperless accepted upload for scan session {SessionId}.", request.SessionId);
             return new(true, "Paperless accepted the document and is processing it now.", TaskId: string.IsNullOrWhiteSpace(taskId) ? null : taskId);
         }
-        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return Failure(PaperlessFailure.Timeout, "The upload timed out; the PDF remains available for retry."); }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return Failure(PaperlessFailure.Timeout, "The upload timed out. Paperless may already have accepted the document; check Paperless before retrying."); }
         catch (OperationCanceledException) { throw; }
-        catch (HttpRequestException) { return Failure(PaperlessFailure.Network, "The upload failed because of a network error; the PDF remains available for retry."); }
-        catch (Exception exception) { return Unexpected(exception, "The upload failed unexpectedly; the PDF remains available for retry."); }
+        catch (HttpRequestException) { return Failure(PaperlessFailure.Network, "The connection failed. Paperless may already have accepted the document; check Paperless before retrying."); }
+        catch (Exception exception) { return Unexpected(exception, "The upload could not be confirmed. Paperless may already have accepted the document; check Paperless before retrying."); }
     }
 
     private async Task<IReadOnlyList<PaperlessChoice>> GetChoicesAsync(EffectivePaperlessConfiguration options, string uri, CancellationToken token)
     {
-        using var response = await SendAsync(options, HttpMethod.Get, uri, null, token);
-        if (!response.IsSuccessStatusCode) throw new PaperlessHttpException(response.StatusCode);
-        using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(token), cancellationToken: token);
-        return json.RootElement.GetProperty("results").EnumerateArray().Select(item => new PaperlessChoice(item.GetProperty("id").GetInt32(), item.GetProperty("name").GetString() ?? "")).OrderBy(x => x.Name).ToArray();
+        var baseUri = new Uri(options.BaseUrl!.TrimEnd('/') + "/");
+        var next = new Uri(baseUri, uri);
+        var visited = new HashSet<Uri>();
+        var choices = new List<PaperlessChoice>();
+        while (next is not null)
+        {
+            // Do not forward credentials to another origin or follow pagination loops.
+            if (next.Scheme != baseUri.Scheme || next.Host != baseUri.Host || next.Port != baseUri.Port || !visited.Add(next))
+                throw new JsonException("Invalid Paperless pagination link.");
+            using var response = await SendAsync(options, HttpMethod.Get, next.AbsoluteUri, null, token);
+            if (!response.IsSuccessStatusCode) throw new PaperlessHttpException(response.StatusCode);
+            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(token), cancellationToken: token);
+            choices.AddRange(json.RootElement.GetProperty("results").EnumerateArray().Select(item => new PaperlessChoice(item.GetProperty("id").GetInt32(), item.GetProperty("name").GetString() ?? "")));
+            next = json.RootElement.TryGetProperty("next", out var link) && link.ValueKind != JsonValueKind.Null
+                ? Uri.TryCreate(next, link.GetString(), out var parsed) ? parsed : throw new JsonException("Invalid Paperless pagination link.")
+                : null;
+        }
+        return choices.OrderBy(x => x.Name).ToArray();
     }
 
     private async Task<HttpResponseMessage> SendAsync(EffectivePaperlessConfiguration options, HttpMethod method, string uri, HttpContent? content, CancellationToken token)
