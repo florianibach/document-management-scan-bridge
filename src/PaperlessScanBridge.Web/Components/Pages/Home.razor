@@ -5,6 +5,8 @@
 @using PaperlessScanBridge.Application.Profiles
 @inject IScannerDiscoveryService Discovery
 @inject IScanner Scanner
+@inject ScannerSetupOperationGate ScannerOperations
+@inject ILogger<Home> Logger
 @inject ISimplexScanWorkflow ScanWorkflow
 @inject IManualDuplexWorkflow DuplexWorkflow
 @inject IPageEditingSession PageEditor
@@ -31,31 +33,33 @@
   <span class="badge text-bg-primary mb-2">Simplex</span>
   <h2 class="h3">Scan a document</h2>
   <p>Capture one page from the flatbed or multiple one-sided pages from the feeder.</p>
-  @if (savedScanners.Count == 0)
+  <ScannerBusyStatus Message="@scannerPending" />
+  <fieldset aria-label="Scanner selection and scan options" aria-busy="@(scannerLoading ? "true" : "false")" disabled="@(scannerLoading || IsScanning)">
+  @if (savedScanners.Count == 0 && !scannerLoading)
   {
    <div class="setup-prompt card border-primary" role="status"><div class="card-body"><h3 class="h4">No scanner selected yet</h3><p>Find a compatible eSCL/AirScan scanner on your network before starting a scan.</p><a class="btn btn-primary btn-lg w-100" href="/scanner-setup">Set up a scanner</a></div></div>
   }
-  else
+  else if (savedScanners.Count > 0)
   {
-   <div class="mb-3"><label class="form-label" for="saved-scanner">Saved scanner</label><select id="saved-scanner" class="form-select form-select-lg" @bind="activeScannerId" @bind:after="ActivateSelectedScannerAsync" disabled="@(IsScanning || scannerLoading)"><option value="">Select a scanner …</option>@foreach (var scanner in savedScanners) { <option value="@scanner.Id">@scanner.DisplayName (@scanner.IpAddress)</option> }</select></div>
-   @if (activeScannerId is null) { <div class="alert alert-info">Select a scanner to load its current sources and scan options.</div> }
-   @if (scannerLoading) { <div class="alert alert-info d-flex align-items-center gap-2" role="status" aria-live="polite"><span class="spinner-border spinner-border-sm" aria-hidden="true"></span><span>SANE is locating the scanner and reading its options with <code>scanimage</code> …</span></div> }
+   <div class="mb-3"><label class="form-label" for="saved-scanner">Saved scanner</label><select id="saved-scanner" class="form-select form-select-lg" @bind:get="activeScannerId" @bind:set="ActivateSelectedScannerAsync"><option value="">Select a scanner …</option>@foreach (var scanner in savedScanners) { <option value="@scanner.Id">@scanner.DisplayName (@scanner.IpAddress)</option> }</select></div>
+   @if (activeScannerId is null && !scannerLoading) { <div class="alert alert-info">Select a scanner to load its current sources and scan options.</div> }
+   @if (activeScannerId is not null) { <button class="btn btn-outline-secondary w-100 mb-3" @onclick="RefreshSaneAsync">Refresh scanner capabilities</button> }
   }
   @if (!string.IsNullOrWhiteSpace(activeDeviceId))
   {
   @if (ActiveScanner is { } prepared)
   {
-  <section class="prepare-summary mb-3" aria-labelledby="prepare-summary-title"><h3 id="prepare-summary-title" class="h5">Ready to scan</h3><dl class="row mb-0"><dt class="col-5">Scanner</dt><dd class="col-7">@prepared.DisplayName</dd><dt class="col-5">Last validated</dt><dd class="col-7">@prepared.ValidatedAt.ToLocalTime().ToString("g")</dd><dt class="col-5">Scan mode</dt><dd class="col-7">Simplex or manual duplex</dd><dt class="col-5">Source</dt><dd class="col-7">@SourceLabel(scanSource)</dd><dt class="col-5">Color</dt><dd class="col-7">@ColorModeLabel</dd><dt class="col-5">Resolution</dt><dd class="col-7">@resolution dpi</dd><dt class="col-5">Values</dt><dd class="col-7">@(valuesFromDefaults ? "Profile defaults" : "Current scanner settings")</dd></dl></section>
+  <section class="prepare-summary mb-3" aria-labelledby="prepare-summary-title"><h3 id="prepare-summary-title" class="h5">@(scannerLoading ? "Previous scanner settings" : HasValidSource ? "Ready to scan" : "Select an available source")</h3><dl class="row mb-0"><dt class="col-5">Scanner</dt><dd class="col-7">@prepared.DisplayName</dd><dt class="col-5">Last validated</dt><dd class="col-7">@prepared.ValidatedAt.ToLocalTime().ToString("g")</dd><dt class="col-5">Scan mode</dt><dd class="col-7">Simplex or manual duplex</dd><dt class="col-5">Source</dt><dd class="col-7">@(HasValidSource ? SourceLabel(scanSource) : "No available source selected")</dd><dt class="col-5">Color</dt><dd class="col-7">@ColorModeLabel</dd><dt class="col-5">Resolution</dt><dd class="col-7">@resolution dpi</dd><dt class="col-5">Values</dt><dd class="col-7">@(valuesFromDefaults ? "Profile defaults" : "Current scanner settings")</dd></dl></section>
   }
-  <button class="btn btn-outline-secondary w-100 mb-3" @onclick="RefreshSaneAsync" disabled="@(IsScanning || scannerLoading)">Refresh scanner capabilities</button>
   <div class="row g-3">
-   <div class="col-12 col-md-4"><label class="form-label" for="source">Source</label><select id="source" class="form-select form-select-lg" value="@scanSource" @onchange="ChangeSource" disabled="@(IsScanning || availableSources.Count == 0)">@foreach (var source in availableSources) { <option value="@source" selected="@(source == scanSource)">@SourceLabel(source)</option> }</select></div>
+   <div class="col-12 col-md-4"><label class="form-label" for="source">Source</label><select id="source" class="form-select form-select-lg" value="@scanSource" @onchange="ChangeSource" disabled="@(availableSources.Count == 0)"><option value="" selected="@(!HasValidSource)">Select a source …</option>@foreach (var source in availableSources) { <option value="@source" selected="@(source == scanSource)">@SourceLabel(source)</option> }</select></div>
    <div class="col-12 col-md-4"><label class="form-label" for="color">Color mode</label><select id="color" class="form-select form-select-lg" value="@colorMode" @onchange="ChangeColorMode" disabled="@IsScanning"><option value="Color" selected="@(colorMode == ScanColorMode.Color)">Color</option><option value="Grayscale" selected="@(colorMode == ScanColorMode.Grayscale)">Grayscale</option><option value="BlackAndWhite" selected="@(colorMode == ScanColorMode.BlackAndWhite)">Black and white</option></select></div>
    <div class="col-12 col-md-4"><label class="form-label" for="resolution">Resolution</label><select id="resolution" class="form-select form-select-lg" value="@resolution" @onchange="ChangeResolution" disabled="@IsScanning"><option value="100" selected="@(resolution == 100)">100 dpi</option><option value="200" selected="@(resolution == 200)">200 dpi</option><option value="300" selected="@(resolution == 300)">300 dpi</option><option value="600" selected="@(resolution == 600)">600 dpi</option></select></div>
   </div>
   }
   @if (savedScanners.Count > 0)
-  { <button class="btn btn-primary btn-lg w-100 mt-4" @onclick="StartScanAsync" disabled="@(IsScanning || DuplexWorkflow.Current?.IsActive == true || string.IsNullOrWhiteSpace(activeDeviceId) || string.IsNullOrWhiteSpace(scanSource))">@(IsScanning ? "Scanning …" : "Start simplex scan")</button> }
+  { <button class="btn btn-primary btn-lg w-100 mt-4" @onclick="StartScanAsync" disabled="@(scannerLoading || IsScanning || DuplexWorkflow.Current?.IsActive == true || !HasValidSource)">@(IsScanning ? "Scanning …" : "Start simplex scan")</button> }
+  </fieldset>
   @if (ScanWorkflow.Current?.State == ScanJobState.AwaitingUserDecision)
   {
    <button class="btn btn-success btn-lg w-100 mt-2" @onclick="ContinueScanAsync">Scanner is still working — keep waiting</button>
@@ -71,7 +75,11 @@
   <span class="badge text-bg-success mb-2">Manual duplex</span>
   <h2 class="h3">Scan a two-sided document</h2>
   <p>Two controlled feeder passes are automatically combined in reading order.</p>
-  @if (!HasAdf)
+  @if (scannerLoading)
+  {
+   <p class="text-body-secondary">Manual duplex will be available when scanner preparation finishes, if the selected scanner has a feeder.</p>
+  }
+  else if (!HasAdf)
   {
    <div class="alert alert-warning">Select a scanner with an automatic feeder for manual duplex.</div>
   }
@@ -92,7 +100,7 @@
   }
   else if (HasAdf)
   {
-   <button class="btn btn-success btn-lg w-100" @onclick="StartDuplexAsync" disabled="@(!HasAdf || IsScanning || DuplexWorkflow.Current?.IsActive == true)">@(DuplexWorkflow.Current?.IsActive == true ? "Duplex-Scanning …" : "Start manual duplex scan")</button>
+   <button class="btn btn-success btn-lg w-100" @onclick="StartDuplexAsync" disabled="@(scannerLoading || !HasAdf || IsScanning || DuplexWorkflow.Current?.IsActive == true)">@(DuplexWorkflow.Current?.IsActive == true ? "Duplex-Scanning …" : "Start manual duplex scan")</button>
    @if (DuplexWorkflow.Current?.State is ManualDuplexState.ScanningFronts or ManualDuplexState.ScanningBacks) { <button class="btn btn-outline-danger btn-lg w-100 mt-2" @onclick="CancelDuplexAsync">Cancel duplex scan</button> }
    @if (DuplexWorkflow.Current?.State == ManualDuplexState.PageCountMismatch) { <button class="btn btn-warning btn-lg w-100 mt-2" @onclick="RestartDuplexAsync">Check stack and restart</button> }
   }
@@ -320,9 +328,9 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
 
 
 @code {
-    private ScannerDiscoveryResult? saneResult;
     private string? message;
-    private bool scannerLoading;
+    private string? scannerPending;
+    private bool scannerLoading => scannerPending is not null;
     private IReadOnlyList<SelectedScanner> savedScanners = [];
     private IReadOnlyList<string> availableSources = [];
     private bool valuesFromDefaults;
@@ -360,8 +368,9 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
     private int? paperlessDocumentType;
     private readonly HashSet<int> paperlessTags = [];
     private string? PaperlessHomeUrl => Uri.TryCreate(paperlessBaseUrl, UriKind.Absolute, out var uri) && uri.Scheme is "http" or "https" ? uri.GetLeftPart(UriPartial.Authority) + uri.AbsolutePath.TrimEnd('/') : null;
-    private string? DuplexSource => availableSources.FirstOrDefault(IsFeederSource);
-    private bool HasAdf => !string.IsNullOrWhiteSpace(activeDeviceId) && DuplexSource is not null;
+    private bool HasValidSource => !string.IsNullOrWhiteSpace(activeDeviceId) && availableSources.Contains(scanSource, StringComparer.Ordinal);
+    private string? DuplexSource => IsFeederSource(scanSource) ? scanSource : availableSources.FirstOrDefault(IsFeederSource);
+    private bool HasAdf => HasValidSource && DuplexSource is not null;
     private string ColorModeLabel => colorMode switch { ScanColorMode.Color => "Color", ScanColorMode.Grayscale => "Grayscale", _ => "Black and white" };
     private string DuplexStatusLabel => DuplexWorkflow.Current?.State switch { ManualDuplexState.AwaitingFlipConfirmation => "Flip the stack", ManualDuplexState.PageCountMismatch => "Seitenzahlen stimmen nicht", ManualDuplexState.Completed => "Completed", ManualDuplexState.Cancelled => "Cancelled", ManualDuplexState.Failed => "Failed", _ => "Running" };
     private string DuplexStatusClass => DuplexWorkflow.Current?.State switch { ManualDuplexState.Completed => "alert-success", ManualDuplexState.PageCountMismatch or ManualDuplexState.Cancelled => "alert-warning", ManualDuplexState.Failed => "alert-danger", _ => "alert-info" };
@@ -375,18 +384,24 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
         PageEditor.Changed += OnEditorChanged;
         PdfWorkflow.Changed += OnPdfChanged;
         UploadWorkflow.Changed += OnUploadChanged;
-        savedScanners = await Discovery.GetSavedAsync(CancellationToken.None);
+        scannerPending = "Loading saved scanners …";
+        try { savedScanners = await Discovery.GetSavedAsync(CancellationToken.None); }
+        catch (Exception exception)
+        {
+            Logger.LogWarning("Saved scanners could not be loaded ({FailureType})", exception.GetType().Name);
+            message = "Saved scanners could not be loaded. Reload the page to try again.";
+        }
         var defaults = await Profiles.GetAsync(CancellationToken.None);
         paperlessBaseUrl = (await ServiceConfiguration.GetEffectiveAsync(CancellationToken.None)).BaseUrl;
         colorMode = defaults.ColorMode; resolution = defaults.ResolutionDpi; valuesFromDefaults = defaults.ScannerId is not null;
         paperlessTitle = defaults.Title; paperlessCorrespondent = defaults.CorrespondentId;
         paperlessDocumentType = defaults.DocumentTypeId; paperlessTags.UnionWith(defaults.TagIds);
         var validation = await Profiles.ValidateAsync(defaults, CancellationToken.None);
+        scannerPending = null;
         if (!validation.IsValid) { message = string.Join(" ", validation.Errors) + " Please correct this in Settings."; }
         else if (defaults.ScannerId is { } scannerId)
         {
-            await ActivateScannerAsync(scannerId);
-            if (!string.IsNullOrWhiteSpace(defaults.Source)) scanSource = defaults.Source;
+            await ActivateScannerAsync(scannerId, defaults.Source);
         }
         else if (savedScanners is [{ SaneDeviceId: not null } cached] && cached.Sources?.Count > 0)
             await ActivateScannerAsync(cached.Id);
@@ -462,14 +477,24 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
     private void CancelDelete() => deleteCandidate = null;
     private async Task ConfirmDelete(Guid id) { PageEditor.Delete(id); deleteCandidate = null; await ReloadBatchAsync(); }
     private async Task ReloadBatchAsync() { if (PageEditor.Current is { } pages) await BatchWorkflow.LoadAsync(pages, (await CurrentProfile.GetRequiredAsync()).Id); }
-    private async Task StartScanAsync() { cancellingScanSessionId = null; displayedStep = null; await ScanWorkflow.StartAsync(new(activeDeviceId!, scanSource, colorMode, resolution)); }
+    private async Task StartScanAsync()
+    {
+        if (scannerLoading || !HasValidSource || IsScanning || DuplexWorkflow.Current?.IsActive == true) return;
+        cancellingScanSessionId = null; displayedStep = null;
+        await ScanWorkflow.StartAsync(new(activeDeviceId!, scanSource, colorMode, resolution));
+    }
     private async Task CancelScanAsync()
     {
         cancellingScanSessionId = ScanWorkflow.Current?.SessionId;
         await ScanWorkflow.CancelAsync();
     }
     private Task ContinueScanAsync() => ScanWorkflow.ContinueAsync();
-    private Task StartDuplexAsync() { cancellingDuplexSessionId = null; displayedStep = null; return DuplexWorkflow.StartAsync(new(activeDeviceId!, DuplexSource!, colorMode, resolution)); }
+    private Task StartDuplexAsync()
+    {
+        if (scannerLoading || !HasAdf || IsScanning || DuplexWorkflow.Current?.IsActive == true) return Task.CompletedTask;
+        cancellingDuplexSessionId = null; displayedStep = null;
+        return DuplexWorkflow.StartAsync(new(activeDeviceId!, DuplexSource!, colorMode, resolution));
+    }
     private Task ConfirmFlipAsync() => DuplexWorkflow.ConfirmFlipAsync(finalBackIsBlank);
     private async Task CancelDuplexAsync()
     {
@@ -512,59 +537,91 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
         ScanWorkflow.Changed -= OnScanChanged; DuplexWorkflow.Changed -= OnScanChanged; PageEditor.Changed -= OnEditorChanged; PdfWorkflow.Changed -= OnPdfChanged; UploadWorkflow.Changed -= OnUploadChanged;
         if (notificationModule is not null) try { await notificationModule.DisposeAsync(); } catch (JSDisconnectedException) { }
     }
-    private void ChangeSource(ChangeEventArgs args) { scanSource = args.Value?.ToString() ?? ""; valuesFromDefaults = false; }
+    private void ChangeSource(ChangeEventArgs args) { if (scannerLoading || IsScanning) return; scanSource = args.Value?.ToString() ?? ""; valuesFromDefaults = false; }
     private void ChangeColorMode(ChangeEventArgs args) { valuesFromDefaults = false; if (Enum.TryParse<ScanColorMode>(args.Value?.ToString(), out var value)) colorMode = value; }
     private void ChangeResolution(ChangeEventArgs args) { valuesFromDefaults = false; if (int.TryParse(args.Value?.ToString(), out var value)) resolution = value; }
     private static string SourceLabel(string source) => source.Contains("ADF", StringComparison.OrdinalIgnoreCase) || source.Contains("Feeder", StringComparison.OrdinalIgnoreCase) ? $"Automatic feeder ({source})" : $"Flatbed ({source})";
     private static bool IsFeederSource(string source) => source.Contains("ADF", StringComparison.OrdinalIgnoreCase) || source.Contains("Feeder", StringComparison.OrdinalIgnoreCase);
 
-    private async Task ActivateSelectedScannerAsync()
-    { if (activeScannerId is { } id) await ActivateScannerAsync(id); }
-
-    private async Task ActivateScannerAsync(long id)
+    private Task ActivateSelectedScannerAsync(long? id)
     {
-        message = null; scannerLoading = true;
-        try
+        if (scannerLoading || IsScanning) return Task.CompletedTask;
+        if (id is { } selected && savedScanners.Any(scanner => scanner.Id == selected)) return ActivateScannerAsync(selected);
+        activeScannerId = null; activeDeviceId = null; availableSources = []; scanSource = "";
+        message = null; valuesFromDefaults = false;
+        return Task.CompletedTask;
+    }
+
+    private Task ActivateScannerAsync(long id, string? preferredSource = null) =>
+        RunScannerOperationAsync("Activating the saved scanner …", async token =>
         {
-            var activation = await Discovery.ActivateSavedAsync(id, CancellationToken.None);
+            var activation = await Discovery.ActivateSavedAsync(id, token);
             if (!activation.Succeeded) { message = activation.Diagnostic; return; }
             activeScannerId = id;
-            if (!string.IsNullOrWhiteSpace(activation.Scanner!.SaneDeviceId) && activation.Scanner.Sources?.Count > 0)
+            valuesFromDefaults = preferredSource is not null;
+            if (activation.Scanner is { SaneDeviceId.Length: > 0, Sources.Count: > 0 } profile)
             {
-                ApplyProfile(activation.Scanner);
-
-                message = $"{activation.Scanner.DisplayName} is ready with saved scanner capabilities.";
+                ApplyProfile(profile, preferredSource);
+                message ??= $"{profile.DisplayName} is ready with saved scanner capabilities.";
                 return;
             }
-            await RefreshSaneAsync();
-        }
-        finally { scannerLoading = false; }
-    }
+            activeDeviceId = null; availableSources = []; scanSource = "";
+            scannerPending = "Reading scanner backend capabilities …";
+            StateHasChanged();
+            await RefreshCapabilitiesAsync(id, preferredSource, token);
+        });
 
-    private async Task RefreshSaneAsync()
-    {
-        if (activeScannerId is not { } id) return;
-        scannerLoading = true;
-        try
+    private Task RefreshSaneAsync() => activeScannerId is { } id
+        ? RunScannerOperationAsync("Refreshing scanner capabilities …", async token =>
         {
-            saneResult = await Scanner.DiscoverAsync(CancellationToken.None);
-            if (!saneResult.Succeeded || saneResult.SelectedDevice is null || saneResult.Capabilities is null)
-            { message = saneResult.Diagnostic; activeDeviceId = null; availableSources = []; return; }
-            var profile = await Discovery.SaveSaneProfileAsync(id, saneResult.SelectedDevice, saneResult.Capabilities, CancellationToken.None);
-            savedScanners = savedScanners.Select(value => value.Id == id ? profile : value).ToArray();
-            ApplyProfile(profile);
+            var activation = await Discovery.ActivateSavedAsync(id, token);
+            if (!activation.Succeeded) { activeDeviceId = null; message = activation.Diagnostic; return; }
+            await RefreshCapabilitiesAsync(id, scanSource, token);
+        })
+        : Task.CompletedTask;
 
-            message = $"Scanner capabilities for {profile.DisplayName} were refreshed.";
+    private async Task RefreshCapabilitiesAsync(long id, string? preferredSource, CancellationToken token)
+    {
+        var sane = await Scanner.DiscoverAsync(token);
+        if (!sane.Succeeded || sane.SelectedDevice is null || sane.Capabilities?.Sources.Count is not > 0)
+        {
+            message = sane.Diagnostic ?? "No usable scanner sources were found. Check the scanner and refresh again.";
+            activeDeviceId = null;
+            return;
         }
-        finally { scannerLoading = false; }
+        var profile = await Discovery.SaveSaneProfileAsync(id, sane.SelectedDevice, sane.Capabilities, token);
+        ApplyProfile(profile, preferredSource);
+        message ??= $"Scanner capabilities for {profile.DisplayName} were refreshed.";
     }
 
-    private void ApplyProfile(SelectedScanner scanner)
+    private async Task RunScannerOperationAsync(string description, Func<CancellationToken, Task> action)
     {
+        if (scannerLoading || IsScanning || DuplexWorkflow.Current?.IsActive == true) return;
+        using var operation = ScannerOperations.TryBegin();
+        if (operation is null) { message = "Another scanner setup action is still running. Try again when it finishes."; return; }
+        message = null; scannerPending = description;
+        try { await action(operation.Token); }
+        catch (OperationCanceledException) { activeDeviceId = null; message = "Scanner operation was cancelled or timed out. Try again."; }
+        catch (TimeoutException) { activeDeviceId = null; message = "Scanner operation timed out. Try again."; }
+        catch (Exception exception)
+        {
+            Logger.LogWarning("Scanner preparation did not complete ({FailureType})", exception.GetType().Name);
+            activeDeviceId = null; message = "Scanner preparation failed. Check the scanner and try again.";
+        }
+        finally { scannerPending = null; }
+    }
+
+    private void ApplyProfile(SelectedScanner scanner, string? preferredSource)
+    {
+        savedScanners = savedScanners.Select(value => value.Id == scanner.Id ? scanner : value).ToArray();
         activeDeviceId = scanner.SaneDeviceId;
         availableSources = scanner.Sources ?? [];
-        scanSource = availableSources.FirstOrDefault(value => value.Contains("ADF", StringComparison.OrdinalIgnoreCase) || value.Contains("Feeder", StringComparison.OrdinalIgnoreCase))
-            ?? availableSources.FirstOrDefault() ?? "";
+        scanSource = preferredSource ?? availableSources.FirstOrDefault(IsFeederSource) ?? availableSources.FirstOrDefault() ?? "";
+        if (!availableSources.Contains(scanSource, StringComparer.Ordinal))
+        {
+            if (scanSource.Length > 0) message = "The previous scan source is no longer available. Select a supported source.";
+            scanSource = "";
+        }
         if (scanner.Resolutions?.Contains(300) != true) resolution = scanner.Resolutions?.FirstOrDefault() ?? 300;
     }
 

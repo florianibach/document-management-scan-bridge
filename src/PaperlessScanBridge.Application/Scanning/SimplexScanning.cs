@@ -129,6 +129,7 @@ public sealed class SimplexScanWorkflow(
             {
                 ProcessTimeoutException => "The scan timed out. Check the scanner and network.",
                 ProcessExecutionException => "The scanner command could not start. Check the SANE installation.",
+                ScanSourceUnavailableException => exception.Message,
                 _ => "The scan failed or returned no complete page. Check scanner availability."
             };
             Update(sessionId, ScanJobState.Failed, 0, message);

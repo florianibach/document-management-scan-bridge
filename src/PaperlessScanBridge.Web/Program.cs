@@ -100,6 +100,13 @@ builder.Services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.O
 builder.Services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<ScannerDiscoveryOptions>>().Value);
 builder.Services.AddSingleton<IZeroconfBrowser, ZeroconfBrowser>();
 builder.Services.AddSingleton<IScannerDiscoveryService, ScannerDiscoveryService>();
+builder.Services.AddSingleton(sp =>
+{
+    var scanner = sp.GetRequiredService<ScannerOptions>();
+    var discovery = sp.GetRequiredService<ScannerDiscoveryOptions>();
+    return new ScannerSetupOperationGate(TimeSpan.FromSeconds(2 * scanner.TimeoutSeconds
+        + 2 * Math.Max(discovery.TimeoutSeconds, discovery.ValidationTimeoutSeconds) + 30));
+});
 builder.Services.AddSingleton<ISelectedScannerRepository, SelectedScannerRepository>();
 builder.Services.AddSingleton<IProfileDefaultsRepository, ProfileDefaultsRepository>();
 builder.Services.AddSingleton<IUserProfileRepository, UserProfileRepository>();
@@ -159,14 +166,25 @@ app.MapHealthChecks("/health").AllowAnonymous();
 app.MapGet("/signin", () => Results.Challenge(new Microsoft.AspNetCore.Authentication.AuthenticationProperties { RedirectUri = "/" }, [OpenIdConnectDefaults.AuthenticationScheme])).AllowAnonymous();
 app.MapPost("/signout", LocalSignOutEndpoint.SignOutAsync);
 app.MapGet("/signed-out", () => Results.Content("""<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>Signed out</title><link rel="stylesheet" href="/lib/bootstrap/dist/css/bootstrap.min.css"></head><body class="p-3"><main class="container py-4"><h1>Signed out</h1><div class="alert alert-success">You have been signed out of Scan Bridge. If the identity provider was unavailable, the local session was still ended safely.</div><a class="btn btn-primary" href="/signin">Sign in again</a></main></body></html>""", "text/html")).AllowAnonymous();
-app.MapGet("/api/scanners", async (IScannerDiscoveryService discovery, CancellationToken cancellationToken) =>
-    Results.Ok(await discovery.DiscoverAsync(cancellationToken)));
+app.MapGet("/api/scanners", async (IScannerDiscoveryService discovery, ScannerSetupOperationGate operations, CancellationToken cancellationToken) =>
+{
+    using var operation = operations.TryBegin(cancellationToken);
+    if (operation is null) return ScannerSetupEndpoints.Busy();
+    try { return Results.Ok(await discovery.DiscoverAsync(operation.Token)); }
+    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return Results.StatusCode(504); }
+});
 app.MapGet("/api/scanners/selected", async (IScannerDiscoveryService discovery, CancellationToken cancellationToken) =>
     await discovery.GetSelectedAsync(cancellationToken) is { } selected ? Results.Ok(selected) : Results.NotFound());
-app.MapPost("/api/scanners/{discoveryId}/select", async (string discoveryId, IScannerDiscoveryService discovery, CancellationToken cancellationToken) =>
+app.MapPost("/api/scanners/{discoveryId}/select", async (string discoveryId, IScannerDiscoveryService discovery, ScannerSetupOperationGate operations, CancellationToken cancellationToken) =>
 {
-    var result = await discovery.SelectAsync(discoveryId, cancellationToken);
-    return result.Succeeded ? Results.Ok(result.Scanner) : Results.BadRequest(new { result.Diagnostic });
+    using var operation = operations.TryBegin(cancellationToken);
+    if (operation is null) return ScannerSetupEndpoints.Busy();
+    try
+    {
+        var result = await discovery.SelectAsync(discoveryId, operation.Token);
+        return result.Succeeded ? Results.Ok(result.Scanner) : Results.BadRequest(new { result.Diagnostic });
+    }
+    catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return Results.StatusCode(504); }
 });
 app.MapGet("/api/scan-sessions/{sessionId:guid}/pages/{fileName}", async (Guid sessionId, string fileName, TemporaryStorageOptions storage, IScanSessionAccessService access) =>
 {

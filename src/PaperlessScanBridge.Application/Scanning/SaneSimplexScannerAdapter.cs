@@ -9,6 +9,13 @@ public sealed class SaneSimplexScannerAdapter(IProcessRunner processRunner, Scan
     public async Task<ScanCaptureResult> CaptureAsync(string sessionDirectory, SimplexScanSettings settings, CancellationToken cancellationToken)
     {
         using var scanLease = operationGuard.BeginScan(settings.DeviceId);
+        // A persisted SANE profile can outlive a restart or hardware/configuration change.
+        // Never start a capture with a source that the addressed device no longer advertises.
+        var inspection = await processRunner.RunAsync(new(options.Command,
+            ["--help", "--device-name", settings.DeviceId], TimeSpan.FromSeconds(options.TimeoutSeconds)), cancellationToken);
+        if (!inspection.Succeeded || !SaneOutputParser.ParseCapabilities(inspection.StandardOutput).Sources.Contains(settings.Source, StringComparer.Ordinal))
+            throw new ScanSourceUnavailableException();
+
         var pattern = Path.Combine(sessionDirectory, "page-%04d.png");
         var arguments = new List<string>
         {
@@ -29,3 +36,6 @@ public sealed class SaneSimplexScannerAdapter(IProcessRunner processRunner, Scan
     private static bool IsFeeder(string source) => source.Contains("ADF", StringComparison.OrdinalIgnoreCase)
         || source.Contains("Feeder", StringComparison.OrdinalIgnoreCase);
 }
+
+public sealed class ScanSourceUnavailableException()
+    : InvalidOperationException("The selected scan source could not be verified. Refresh scanner capabilities and select an available source.");
