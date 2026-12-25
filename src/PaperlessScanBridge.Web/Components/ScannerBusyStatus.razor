@@ -1,0 +1,11 @@
+@if (Message is not null)
+{
+    <div class="alert alert-info d-flex align-items-center gap-2" role="status" aria-live="polite" aria-atomic="true">
+        <span class="spinner-border spinner-border-sm" aria-hidden="true"></span>
+        <span>@Message</span>
+    </div>
+}
+
+@code {
+    [Parameter] public string? Message { get; set; }
+}

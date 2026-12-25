@@ -6,6 +6,8 @@
 @inject IProfileDefaultsService Profiles
 @inject IProfileServiceConfigurationService ServiceConfiguration
 @inject IScannerDiscoveryService Discovery
+@inject ScannerSetupOperationGate ScannerOperations
+@inject ILogger<Settings> Logger
 @inject IPaperlessClient Paperless
 @inject PaperlessOptions PaperlessConfiguration
 @inject IJSRuntime JS
@@ -15,7 +17,7 @@
 <PageTitle>Profile settings</PageTitle>
 <NavigationLock ConfirmExternalNavigation="@HasUnsavedChanges" OnBeforeInternalNavigation="ConfirmNavigationAsync" />
 <header class="page-heading"><p class="eyebrow">Administration</p><h1>Settings</h1><p>Manage profiles, scanners, Paperless, and notifications.</p></header>
-<ScannerSetup ScannerReady="ScannerReadyAsync" />
+<ScannerSetup ScannerReady="ScannerReadyAsync" Disabled="@(loading || forgettingId is not null || defaultsSaving)" BusyChanged="ScannerSetupBusyChanged" />
 <section class="card mt-4 settings-panel">
  <div class="card-body">
   <h1 class="h2">Local profile</h1>
@@ -61,8 +63,11 @@
      <div class="mb-3"><label class="form-label" for="default-tags">Tags</label><select id="default-tags" class="form-select profile-tags-select" multiple size="8" @onchange="TagsChanged">@foreach (var item in metadata.Tags) { <option value="@item.Id" selected="@tagIds.Contains(item.Id)">@item.Name</option> }</select><div class="form-text">Select one or more tags. Hold Ctrl on Windows/Linux or Command on macOS to change multiple selections.</div></div>
     }
    </fieldset>
-   <fieldset class="mt-4"><legend class="h4">Scanner defaults</legend>
+   <ScannerBusyStatus Message="@(forgettingId is not null ? "Forgetting the saved scanner …" : null)" />
+   <ActionStatus Id="forget-scanner-status" State="forgetFeedback" />
+   <fieldset class="mt-4" aria-busy="@(ScannerSelectionBusy ? "true" : "false")" disabled="@(ScannerSelectionBusy || defaultsSaving)"><legend class="h4">Scanner defaults</legend>
     <p class="text-muted">These values choose how each new scan starts.</p>
+    @if (scannerListError is not null) { <p class="alert alert-warning" role="alert">@scannerListError</p> }
     @if (scanners.Count > 0)
     {
      <div class="mb-4" aria-labelledby="saved-scanners-title">
@@ -83,7 +88,6 @@
            @if (forgettingId == scanner.Id) { <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span> }@(forgettingId == scanner.Id ? "Forgetting scanner …" : "Confirm forget")
           </button>
           <button class="btn btn-outline-secondary" disabled="@(forgettingId is not null)" @onclick="() => confirmForgetId = null">Keep scanner</button>
-          @if (forgetStatus.TryGetValue(scanner.Id, out var forgetFeedback)) { <ActionStatus Id="@($"forget-scanner-status-{scanner.Id}")" State="forgetFeedback" /> }
          </div>
         }
        </article>
@@ -95,8 +99,8 @@
     <div class="row g-3"><div class="col-12 col-md-6"><label class="form-label" for="default-color">Color mode</label><select id="default-color" class="form-select form-select-lg" @bind="colorMode" @bind:after="DefaultsEdited"><option value="Color">Color</option><option value="Grayscale">Grayscale</option><option value="BlackAndWhite">Black and white</option></select></div>
     <div class="col-12 col-md-6"><label class="form-label" for="default-resolution">Resolution</label><select id="default-resolution" class="form-select form-select-lg" @bind="resolution" @bind:after="DefaultsEdited">@foreach (var dpi in SelectedScanner?.Resolutions ?? [100, 200, 300, 600]) { <option value="@dpi">@dpi dpi</option> }</select></div></div>
    </fieldset>
-   <div class="settings-action mt-4"><button id="save-profile" class="btn btn-primary btn-lg w-100" @onclick="SaveProfileAsync" disabled="@(defaultsSaving || serviceSaving || !HasUnsavedChanges)">@(defaultsSaving || serviceSaving ? "Saving profile settings …" : "Save all profile settings")</button><ActionStatus Id="profile-save-status" State="saveStatus" /></div>
-   <div class="settings-action mt-2"><button id="reset-defaults" class="btn btn-outline-danger w-100" @onclick="ResetAsync" disabled="@defaultsSaving">Reset document and scanner defaults</button><ActionStatus Id="defaults-reset-status" State="resetStatus" /></div>
+   <div class="settings-action mt-4"><button id="save-profile" class="btn btn-primary btn-lg w-100" @onclick="SaveProfileAsync" disabled="@(ScannerSelectionBusy || defaultsSaving || serviceSaving || !HasUnsavedChanges)">@(defaultsSaving || serviceSaving ? "Saving profile settings …" : "Save all profile settings")</button><ActionStatus Id="profile-save-status" State="saveStatus" /></div>
+   <div class="settings-action mt-2"><button id="reset-defaults" class="btn btn-outline-danger w-100" @onclick="ResetAsync" disabled="@(ScannerSelectionBusy || defaultsSaving)">Reset document and scanner defaults</button><ActionStatus Id="defaults-reset-status" State="resetStatus" /></div>
   }
  </div>
 </section>
@@ -115,14 +119,27 @@
  private bool loading = true, metadataLoading, serviceSaving, defaultsSaving, showPaperlessToken; private string? source, title; private long? scannerId, confirmForgetId, forgettingId; private int resolution = 300; private ScanColorMode colorMode = ScanColorMode.Color;
  private string? paperlessUrl, paperlessToken; private string notificationState = "disabled"; private IJSObjectReference? notificationModule; private ProfileServiceConfiguration serviceConfiguration = new(null,false,false,true,DateTimeOffset.MinValue); private EffectivePaperlessConfiguration? effective;
  private int? correspondentId, documentTypeId; private readonly HashSet<int> tagIds = []; private IReadOnlyList<string> errors = []; private IReadOnlyList<SelectedScanner> scanners = []; private PaperlessMetadata? metadata;
- private ProfileDefaultsSnapshot? savedDefaults; private ServiceSnapshot? savedService; private ActionFeedback saveStatus = ActionFeedback.None, removeStatus = ActionFeedback.None, resetStatus = ActionFeedback.None, metadataStatus = ActionFeedback.None; private readonly Dictionary<long,ActionFeedback> forgetStatus=[];
+ private ProfileDefaultsSnapshot? savedDefaults; private ServiceSnapshot? savedService; private ActionFeedback saveStatus = ActionFeedback.None, removeStatus = ActionFeedback.None, resetStatus = ActionFeedback.None, metadataStatus = ActionFeedback.None, forgetFeedback = ActionFeedback.None;
+ private bool scannerSetupBusy;
+ private string? scannerListError;
+ private bool ScannerSelectionBusy => scannerSetupBusy || forgettingId is not null;
+ private void ScannerSetupBusyChanged(bool busy) => scannerSetupBusy = busy;
  private ElementReference paperlessUrlInput, paperlessTokenInput, titleInput;
  private SelectedScanner? SelectedScanner => scanners.FirstOrDefault(value => value.Id == scannerId);
  private bool DefaultsDirty => savedDefaults is not null && savedDefaults != CurrentDefaultsSnapshot();
  private bool ServiceDirty => !serviceConfiguration.IsReadOnly && savedService is not null && savedService != new ServiceSnapshot(paperlessUrl, paperlessToken);
  private bool HasUnsavedChanges => DefaultsDirty || ServiceDirty;
  private bool PaperlessUsesHttp => PaperlessConfiguration.ShowHttpWarning && (PaperlessUrlPolicy.IsUnencrypted(paperlessUrl) || PaperlessUrlPolicy.IsUnencrypted(effective?.BaseUrl));
- protected override async Task OnInitializedAsync() { scanners = await Discovery.GetSavedAsync(default); Apply(await Profiles.GetAsync()); serviceConfiguration = await ServiceConfiguration.GetAsync(); effective = await ServiceConfiguration.GetEffectiveAsync(); paperlessUrl=serviceConfiguration.BaseUrl; paperlessToken=serviceConfiguration.ApiToken; savedDefaults=CurrentDefaultsSnapshot(); savedService=new(paperlessUrl,paperlessToken); loading = false; }
+ protected override async Task OnInitializedAsync()
+ {
+  try { scanners = await Discovery.GetSavedAsync(default); }
+  catch (Exception exception)
+  {
+   Logger.LogWarning("Saved scanners could not be loaded ({FailureType})", exception.GetType().Name);
+   scannerListError = "Saved scanners could not be loaded. Reload Settings to try again.";
+  }
+  Apply(await Profiles.GetAsync()); serviceConfiguration = await ServiceConfiguration.GetAsync(); effective = await ServiceConfiguration.GetEffectiveAsync(); paperlessUrl=serviceConfiguration.BaseUrl; paperlessToken=serviceConfiguration.ApiToken; savedDefaults=CurrentDefaultsSnapshot(); savedService=new(paperlessUrl,paperlessToken); loading = false;
+ }
  protected override async Task OnAfterRenderAsync(bool firstRender) { if (!firstRender) return; notificationModule = await JS.InvokeAsync<IJSObjectReference>("import", "./scanNotifications.js"); notificationState = await notificationModule.InvokeAsync<string>("getState"); StateHasChanged(); }
  private async Task EnableNotificationsAsync() { if (notificationModule is not null) notificationState = await notificationModule.InvokeAsync<string>("enable"); }
  private async Task DisableNotificationsAsync() { if (notificationModule is not null) notificationState = await notificationModule.InvokeAsync<string>("disable"); }
@@ -139,7 +156,33 @@
  private void TagsChanged(ChangeEventArgs args) { tagIds.Clear(); if(args.Value is string[] values) { foreach(var value in values) if(int.TryParse(value,out var id)) tagIds.Add(id); } else if(args.Value is string value && int.TryParse(value,out var id)) tagIds.Add(id); DefaultsEdited(); }
  private async Task SaveProfileAsync() { ClearAllActionFeedback(); defaultsSaving=true; serviceSaving=ServiceDirty; saveStatus=ActionFeedback.Progress("Saving all changed profile settings …"); errors=[]; var submittedService=new ServiceSnapshot(paperlessUrl,paperlessToken); var submittedDefaults=CurrentDefaultsSnapshot(); var serviceWasSaved=false; try { if(ServiceDirty){ var serviceResult=await ServiceConfiguration.ValidateAndSaveAsync(new(submittedService.Url,submittedService.Token,true,false,false,ValidateConnection:false)); errors=serviceResult.Errors; if(!serviceResult.Succeeded){ saveStatus=ActionFeedback.Error(serviceResult.Errors.Count == 0 ? "The Paperless settings could not be saved. Check the fields and try again." : string.Join(" ",serviceResult.Errors)); await FocusServiceErrorAsync(serviceResult.Errors); return; } serviceWasSaved=true; serviceConfiguration=serviceResult.Configuration; effective=await ServiceConfiguration.GetEffectiveAsync(); savedService=new(serviceResult.Configuration.BaseUrl,serviceResult.Configuration.ApiToken); if(new ServiceSnapshot(paperlessUrl,paperlessToken)==submittedService){ paperlessUrl=serviceResult.Configuration.BaseUrl; paperlessToken=serviceResult.Configuration.ApiToken; showPaperlessToken=false; } } if(DefaultsDirty){ ValidatePaperlessChoices(); if(errors.Count>0){ saveStatus=ActionFeedback.Error((serviceWasSaved ? "Paperless settings were saved, but document defaults need attention. " : "")+string.Join(" ",errors)); await titleInput.FocusAsync(); return; } var result=await Profiles.SaveAsync(new(scannerId,source,colorMode,resolution,title,correspondentId,documentTypeId,tagIds.ToArray(),DateTimeOffset.UtcNow)); errors=result.Errors; if(!result.IsValid){ saveStatus=ActionFeedback.Error((serviceWasSaved ? "Paperless settings were saved, but scanner and document defaults were not. " : "")+string.Join(" ",result.Errors)); await titleInput.FocusAsync(); return; } savedDefaults=submittedDefaults; } saveStatus=ActionFeedback.Success(HasUnsavedChanges ? "Saved submitted values; newer edits are still unsaved." : "All profile settings saved."); } catch { saveStatus=ActionFeedback.Error(serviceWasSaved ? "Paperless settings were saved, but the remaining profile settings could not be saved. Try again." : "Profile settings could not be saved. Your entered values were preserved. Try again."); } finally { defaultsSaving=false; serviceSaving=false; } }
  private async Task ResetAsync() { ClearAllActionFeedback(); defaultsSaving=true; resetStatus=ActionFeedback.Progress("Resetting document and scanner defaults …"); try { await Profiles.ResetAsync(); Apply(await Profiles.GetAsync()); savedDefaults=CurrentDefaultsSnapshot(); metadata=null; errors=[]; resetStatus=ActionFeedback.Success("Document and scanner defaults reset."); } catch { resetStatus=ActionFeedback.Error("The defaults could not be reset. Your entered values were preserved. Try again."); } finally { defaultsSaving=false; } }
- private async Task ForgetAsync(long id) { forgettingId=id; errors=[]; forgetStatus[id]=ActionFeedback.Progress("Forgetting this saved scanner …"); try { var result=await Discovery.ForgetAsync(id,default); if(result.Succeeded){ scanners=await Discovery.GetSavedAsync(default); Apply(await Profiles.GetAsync()); savedDefaults=CurrentDefaultsSnapshot(); confirmForgetId=null; } else { errors=[result.Message]; forgetStatus[id]=ActionFeedback.Error(result.Message); } } catch { forgetStatus[id]=ActionFeedback.Error("The scanner could not be forgotten. Finish any active scan and try again."); } finally { forgettingId=null; } }
+ private async Task ForgetAsync(long id)
+ {
+  if (ScannerSelectionBusy || defaultsSaving || confirmForgetId != id) return;
+  using var operation = ScannerOperations.TryBegin();
+  if (operation is null) { forgetFeedback = ActionFeedback.Error("Another scanner setup action is still running. Try again when it finishes."); return; }
+  forgettingId = id; forgetFeedback = ActionFeedback.None;
+  try
+  {
+   var result = await Discovery.ForgetAsync(id, operation.Token);
+   if (!result.Succeeded) { forgetFeedback = ActionFeedback.Error(result.Message); return; }
+   scanners = await Discovery.GetSavedAsync(operation.Token);
+   // Preserve unrelated unsaved document defaults while reconciling the removed scanner.
+   if (scannerId == id) { scannerId = null; source = null; }
+   if (savedDefaults is { ScannerId: var savedId } && savedId == id)
+     savedDefaults = savedDefaults with { ScannerId = null, Source = null };
+   confirmForgetId = null;
+   forgetFeedback = ActionFeedback.Success(result.Message);
+  }
+  catch (OperationCanceledException) { forgetFeedback = ActionFeedback.Error("Forgetting the scanner was cancelled or timed out. Retry to finish any remaining cleanup."); }
+  catch (TimeoutException) { forgetFeedback = ActionFeedback.Error("Forgetting the scanner timed out. Retry to finish any remaining cleanup."); }
+  catch (Exception exception)
+  {
+   Logger.LogWarning("Scanner removal did not complete ({FailureType})", exception.GetType().Name);
+   forgetFeedback = ActionFeedback.Error("The scanner could not be forgotten. Check the scanner and try again.");
+  }
+  finally { forgettingId = null; }
+ }
  private ProfileDefaultsSnapshot CurrentDefaultsSnapshot() => new(scannerId,source,colorMode,resolution,title,correspondentId,documentTypeId,string.Join(',',tagIds.Order()));
  private async Task FocusServiceErrorAsync(IReadOnlyList<string> validationErrors) { if(validationErrors.Any(x=>x.Contains("token",StringComparison.OrdinalIgnoreCase))) await paperlessTokenInput.FocusAsync(); else await paperlessUrlInput.FocusAsync(); }
  private async Task ConfirmNavigationAsync(LocationChangingContext context) { if(!HasUnsavedChanges)return; var leave=await JS.InvokeAsync<bool>("confirm","You have unsaved profile changes. Discard them and leave this page?"); if(!leave)context.PreventNavigation(); }

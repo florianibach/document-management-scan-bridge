@@ -24,3 +24,10 @@
 - US-014
 - US-017
 - US-021 for the forget-scanner loading state
+
+## Verification
+
+- Component tests cover pending discovery, selection and backend inspection, activation, refresh, and forgetting. They verify accessible feedback, disabled scanner controls, readiness only after a valid response, and recovery after empty results, timeout or cancellation, and retry.
+- A separate component instance simulates a fresh view while discovery is pending; the shared gate rejects the duplicate. `ScannerSetupOperationGateTests` verifies that the gate stays held while a cancelled backend process unwinds and permits a fresh request afterward.
+- A local Chromium smoke check verified the Scanner Setup layout at 390×844 and 1440×900. An interactive search announced progress, a simultaneous HTTP discovery request returned 409, and the controls became usable again after the search completed.
+- Complete release acceptance still requires Compose startup and verification on the deployment network, including an actual disconnect/reconnect during scanner setup. While an operation is pending, disconnect and reconnect the same tab, then repeat with a page reload or new tab; confirm there is no replay, a concurrent request is rejected, and an explicit later retry succeeds.

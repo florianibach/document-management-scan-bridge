@@ -20,6 +20,7 @@ public sealed class HomePageTests : BunitContext
 
     public HomePageTests()
     {
+        Services.AddSingleton(new ScannerSetupOperationGate(TimeSpan.FromMinutes(1)));
         notifications = JSInterop.SetupModule("./scanNotifications.js");
         notifications.Setup<string>("getState").SetResult("disabled");
         notifications.Setup<string>("enable").SetResult("enabled");
@@ -316,6 +317,127 @@ public sealed class HomePageTests : BunitContext
         Assert.Equal(300, workflow.ReceivedSettings.ResolutionDpi);
     }
 
+    [Theory]
+    [InlineData(false, "ADF Alternate")]
+    [InlineData(true, "ADF Alternate")]
+    [InlineData(false, "Flatbed")]
+    public async Task ColdPageUsesExactSavedSourceWithoutAnyInputEvent(bool manualDuplex, string source)
+    {
+        var simplex = new WorkflowStub();
+        var duplex = new DuplexWorkflowStub();
+        AddServices(new DiscoveryStub(new([], [])), workflow: simplex, duplex: duplex);
+        Services.AddSingleton<IProfileDefaultsService>(new ProfileStub(1, source));
+        var page = Render<Home>();
+        Assert.Equal(source, page.Find("#source option[selected]").GetAttribute("value"));
+        var label = manualDuplex ? "Start manual duplex scan" : "Start simplex scan";
+        await page.FindAll("button").Single(button => button.TextContent.Contains(label)).ClickAsync(new());
+        Assert.Equal(source, (manualDuplex ? duplex.ReceivedSettings : simplex.ReceivedSettings)?.Source);
+    }
+
+    [Fact]
+    public async Task PendingRefreshLocksPreparationAndRemovedAdfRequiresAnExplicitSource()
+    {
+        var live = new TaskCompletionSource<ScannerDiscoveryResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var scanner = new SaneStub { Pending = live.Task };
+        var workflow = new WorkflowStub();
+        AddServices(new DiscoveryStub(new([], [])), scanner, workflow);
+        var page = Render<Home>();
+        var pending = page.FindAll("button").Single(button => button.TextContent.Contains("Refresh scanner capabilities")).ClickAsync(new());
+        page.WaitForAssertion(() =>
+        {
+            Assert.NotNull(page.Find("fieldset[aria-busy=true][disabled]"));
+            Assert.Contains("Refreshing scanner capabilities", page.Markup);
+            Assert.Contains("Previous scanner settings", page.Markup);
+        });
+        live.SetResult(new([new("airscan:test", "HP Two")], new("airscan:test", "HP Two"), new(["Flatbed"], ["Color"], [300], [])));
+        await pending;
+        Assert.Contains("previous scan source is no longer available", page.Markup);
+        Assert.Equal("", page.Find("#source option[selected]").GetAttribute("value"));
+        Assert.True(page.FindAll("button").Single(button => button.TextContent.Contains("Start simplex scan")).HasAttribute("disabled"));
+        Assert.Null(workflow.ReceivedSettings);
+        await page.Find("#source").ChangeAsync("Flatbed");
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Start simplex scan")).ClickAsync(new());
+        Assert.Equal("Flatbed", workflow.ReceivedSettings?.Source);
+    }
+
+    [Fact]
+    public async Task DiscoveryInProgressRejectsAnotherViewAndRecoversAfterCancellation()
+    {
+        var result = new TaskCompletionSource<ScannerNetworkDiscoveryResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var discovery = new DiscoveryStub(new([], [])) { DiscoveryPending = result.Task };
+        AddServices(discovery);
+        var page = Render<ScannerSetup>();
+        var pending = page.Find("button").ClickAsync(new());
+        page.WaitForAssertion(() =>
+        {
+            Assert.NotNull(page.Find("fieldset[aria-busy=true][disabled]"));
+            Assert.Contains("Searching the local network", page.Find("[role=status]").TextContent);
+        });
+        var secondView = Render<ScannerSetup>();
+        await secondView.Find("button").ClickAsync(new());
+        Assert.Contains("still running", secondView.Find("[role=alert]").TextContent);
+        Assert.Equal(1, discovery.DiscoveryCalls);
+        result.SetCanceled();
+        await pending;
+        Assert.Contains("cancelled or timed out", page.Find("[role=alert]").TextContent);
+        Assert.False(page.Find("fieldset").HasAttribute("disabled"));
+        discovery.DiscoveryPending = null;
+        await secondView.Find("button").ClickAsync(new());
+        Assert.Contains("No scanners found", secondView.Markup);
+    }
+
+    [Fact]
+    public async Task SelectionAdvertisesValidationThenBackendInspectionAndNeverReportsFalseSuccess()
+    {
+        var device = new DiscoveredScanner("one", "HP", "10.0.0.1", 80, "http", "http://10.0.0.1/eSCL");
+        var validate = new TaskCompletionSource<ScannerSelectionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var inspect = new TaskCompletionSource<ScannerDiscoveryResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var discovery = new DiscoveryStub(new([device], [])) { SelectionPending = validate.Task };
+        var scanner = new SaneStub { Pending = inspect.Task };
+        AddServices(discovery, scanner);
+        var page = Render<ScannerSetup>();
+        await page.Find("button").ClickAsync(new());
+        var pending = page.FindAll("button").Single(button => button.TextContent.Contains("Select and validate")).ClickAsync(new());
+        page.WaitForAssertion(() =>
+        {
+            Assert.NotNull(page.Find("fieldset[aria-busy=true][disabled]"));
+            Assert.Contains("Validating scanner capabilities", page.Markup);
+            Assert.Contains("Discovered scanners", page.Markup);
+        });
+        validate.SetResult(new(true, new(1, "HP", "10.0.0.1", 80, "http", device.EsclUrl, DateTimeOffset.UtcNow)));
+        page.WaitForAssertion(() => Assert.Contains("Reading scanner backend capabilities", page.Markup));
+        inspect.SetResult(new([], null, null, "Scanner discovery timed out."));
+        await pending;
+        Assert.Contains("timed out", page.Find("[role=alert]").TextContent);
+        Assert.DoesNotContain("Scanner selected", page.Markup);
+        Assert.False(page.Find("fieldset").HasAttribute("disabled"));
+        Assert.Equal(0, discovery.SaveSaneProfileCalls);
+    }
+
+    [Fact]
+    public async Task ActivationKeepsPreviousReadOnlySettingsWhilePendingAndUpdatesAfterErrorRetry()
+    {
+        var discovery = new DiscoveryStub(new([], []));
+        AddServices(discovery);
+        var page = Render<Home>();
+        var activation = new TaskCompletionSource<ScannerSelectionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        discovery.ActivationPending = activation.Task;
+        var pending = page.Find("#saved-scanner").ChangeAsync("1");
+        page.WaitForAssertion(() =>
+        {
+            Assert.Contains("Activating the saved scanner", page.Markup);
+            Assert.Contains("Previous scanner settings", page.Markup);
+            Assert.NotNull(page.Find("fieldset[aria-busy=true][disabled]"));
+        });
+        activation.SetException(new TimeoutException());
+        await pending;
+        Assert.Contains("timed out", page.Markup);
+        Assert.False(page.Find("fieldset").HasAttribute("disabled"));
+        discovery.ActivationPending = null;
+        await page.Find("#saved-scanner").ChangeAsync("1");
+        Assert.Contains("Ready to scan", page.Markup);
+    }
+
     [Fact]
     public async Task ShowsSavedScannerAndExactSaneSourcesAfterExplicitSelection()
     {
@@ -440,10 +562,9 @@ public sealed class HomePageTests : BunitContext
         public Task<UserProfile> GetRequiredAsync(CancellationToken cancellationToken = default) => Task.FromResult(new UserProfile("test-profile", "test", "subject", "Test", DateTimeOffset.UtcNow, DateTimeOffset.UtcNow));
     }
 
-    private sealed class ProfileStub : IProfileDefaultsService
+    private sealed class ProfileStub(long? scannerId = null, string? source = null) : IProfileDefaultsService
     {
-        private static readonly ProfileDefaults Empty = new(null,null,ScanColorMode.Color,300,null,null,null,[],DateTimeOffset.MinValue);
-        public Task<ProfileDefaults> GetAsync(CancellationToken cancellationToken=default)=>Task.FromResult(Empty);
+        public Task<ProfileDefaults> GetAsync(CancellationToken cancellationToken=default)=>Task.FromResult(new ProfileDefaults(scannerId,source,ScanColorMode.Color,300,null,null,null,[],DateTimeOffset.MinValue));
         public Task<ProfileValidation> ValidateAsync(ProfileDefaults value,CancellationToken cancellationToken=default)=>Task.FromResult(new ProfileValidation(true,[],value));
         public Task<ProfileValidation> SaveAsync(ProfileDefaults value,CancellationToken cancellationToken=default)=>Task.FromResult(new ProfileValidation(true,[],value));
         public Task ResetAsync(CancellationToken cancellationToken=default)=>Task.CompletedTask;
@@ -459,22 +580,28 @@ public sealed class HomePageTests : BunitContext
     }
     private sealed class DiscoveryStub(ScannerNetworkDiscoveryResult result, string? selectionDiagnostic = null) : IScannerDiscoveryService
     {
-        private readonly SelectedScanner saved = new(1, "HP Two", "10.0.0.2", 443, "https", "https://10.0.0.2/eSCL", DateTimeOffset.UtcNow, "airscan:test", ["Flatbed", "ADF Simplex"], [300]);
+        private readonly SelectedScanner saved = new(1, "HP Two", "10.0.0.2", 443, "https", "https://10.0.0.2/eSCL", DateTimeOffset.UtcNow, "airscan:test", ["Flatbed", "ADF Simplex", "ADF Alternate"], [300]);
+        public Task<ScannerNetworkDiscoveryResult>? DiscoveryPending { get; set; }
+        public Task<ScannerSelectionResult>? ActivationPending { get; set; }
+        public Task<ScannerSelectionResult>? SelectionPending { get; set; }
+        public int DiscoveryCalls { get; private set; }
         public int SaveSaneProfileCalls { get; private set; }
-        public Task<ScannerNetworkDiscoveryResult> DiscoverAsync(CancellationToken cancellationToken) => Task.FromResult(result);
+        public Task<ScannerNetworkDiscoveryResult> DiscoverAsync(CancellationToken cancellationToken)
+        { DiscoveryCalls++; return DiscoveryPending ?? Task.FromResult(result); }
         public Task<SelectedScanner?> GetSelectedAsync(CancellationToken cancellationToken) => Task.FromResult<SelectedScanner?>(saved);
         public Task<IReadOnlyList<SelectedScanner>> GetSavedAsync(CancellationToken cancellationToken) => Task.FromResult<IReadOnlyList<SelectedScanner>>([saved]);
-        public Task<ScannerSelectionResult> ActivateSavedAsync(long scannerId, CancellationToken cancellationToken) => Task.FromResult(new ScannerSelectionResult(true, saved));
+        public Task<ScannerSelectionResult> ActivateSavedAsync(long scannerId, CancellationToken cancellationToken) => ActivationPending ?? Task.FromResult(new ScannerSelectionResult(true, saved));
         public Task<SelectedScanner> SaveSaneProfileAsync(long scannerId, ScannerDevice device, ScannerCapabilities capabilities, CancellationToken cancellationToken)
-        { SaveSaneProfileCalls++; return Task.FromResult(saved); }
+        { SaveSaneProfileCalls++; return Task.FromResult(saved with { Sources = capabilities.Sources }); }
         public Task<ScannerSelectionResult> SelectAsync(string discoveryId, CancellationToken cancellationToken) =>
-            Task.FromResult(new ScannerSelectionResult(true, new(1, "HP Two", "10.0.0.2", 443, "https", "https://10.0.0.2/eSCL", DateTimeOffset.UtcNow), selectionDiagnostic));
+            SelectionPending ?? Task.FromResult(new ScannerSelectionResult(true, new(1, "HP Two", "10.0.0.2", 443, "https", "https://10.0.0.2/eSCL", DateTimeOffset.UtcNow), selectionDiagnostic));
     }
     private sealed class SaneStub : IScanner
     {
+        public Task<ScannerDiscoveryResult>? Pending { get; set; }
         public int Calls { get; private set; }
         public Task<ScannerDiscoveryResult> DiscoverAsync(CancellationToken cancellationToken)
-        { Calls++; return Task.FromResult(new ScannerDiscoveryResult([new("airscan:test", "HP Two")], new("airscan:test", "HP Two"), new(["Flatbed", "ADF Simplex"], ["Color", "Gray"], [300], ["A4"]))); }
+        { Calls++; return Pending ?? Task.FromResult(new ScannerDiscoveryResult([new("airscan:test", "HP Two")], new("airscan:test", "HP Two"), new(["Flatbed", "ADF Simplex"], ["Color", "Gray"], [300], ["A4"]))); }
     }
     private sealed class WorkflowStub : ISimplexScanWorkflow
     {

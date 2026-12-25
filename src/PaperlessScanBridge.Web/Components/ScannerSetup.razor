@@ -1,20 +1,18 @@
 @using PaperlessScanBridge.Application.Scanning
 @inject IScannerDiscoveryService Discovery
 @inject IScanner Scanner
+@inject ScannerSetupOperationGate Operations
+@inject ILogger<ScannerSetup> Logger
 
 <section class="card scanner-setup-card" aria-labelledby="scanner-setup-title">
  <div class="card-body">
   <h2 id="scanner-setup-title" class="h4">Set up a scanner</h2>
   <p>Find compatible eSCL/AirScan devices on your local network. Your current scanner will not change until another device passes validation.</p>
-  <button class="btn btn-primary btn-lg w-100" @onclick="DiscoverAsync" disabled="@busy">
-   @if (discovering) { <span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span> }@(discovering ? "Searching for scanners …" : "Search for scanners")
-  </button>
-
-  @if (discovering)
-  {
-   <div class="alert alert-info mt-3" role="status" aria-live="polite">Searching the local network for compatible scanners.</div>
-  }
-  @if (result is not null && !discovering)
+  <ScannerBusyStatus Message="@pending" />
+  @if (operationError is not null) { <p class="alert alert-warning" role="alert">@operationError</p> }
+  <fieldset aria-labelledby="scanner-setup-title" aria-busy="@(Busy ? "true" : "false")" disabled="@Busy">
+  <button class="btn btn-primary btn-lg w-100" @onclick="DiscoverAsync">Search for scanners</button>
+  @if (result is not null)
   {
    @if (result.Devices.Count == 0)
    {
@@ -37,9 +35,7 @@
          <div class="card-body d-flex flex-column">
           <h4 class="h5">@device.DisplayName</h4>
           <p class="text-body-secondary mb-2">eSCL available · @device.Protocol.ToUpperInvariant() preferred</p>
-          @if (validatingId == device.DiscoveryId)
-          { <div class="alert alert-info" role="status"><span class="spinner-border spinner-border-sm me-2" aria-hidden="true"></span>@(loadingSaneCapabilities ? "Reading scanner backend capabilities …" : "Validating scanner capabilities …")</div> }
-          <button class="btn btn-success btn-lg w-100 mt-auto" disabled="@busy" @onclick="() => SelectAsync(device.DiscoveryId)">Select and validate</button>
+           <button class="btn btn-success btn-lg w-100 mt-auto" @onclick="() => SelectAsync(device.DiscoveryId)">Select and validate</button>
          </div>
         </article>
        </div>
@@ -49,58 +45,88 @@
    }
   }
 
-  @if (selection is { Succeeded: true, Scanner: { } scanner })
+  @if (!Busy && selection is { Succeeded: true, Scanner: { } scanner })
   {
    <AppStateCard Kind="success" Title="Scanner selected" Message="@SuccessMessage(scanner, selection.Diagnostic)">
     <ChildContent><a class="btn btn-primary w-100" href="/">Return to scan preparation</a></ChildContent>
    </AppStateCard>
   }
-  else if (selection is { Succeeded: false })
+  else if (!Busy && selection is { Succeeded: false })
   {
    <AppStateCard Kind="error" Title="This scanner could not be validated" Message="@UserFailure(selection)">
     <ChildContent><button class="btn btn-outline-primary w-100" @onclick="() => SelectAsync(lastAttemptedId!)">Try again</button><a class="btn btn-outline-secondary w-100 mt-2" href="/status">Open diagnostics</a></ChildContent>
     <TechnicalDetails>@selection.Diagnostic</TechnicalDetails>
    </AppStateCard>
   }
- </div>
+  </fieldset>
+  </div>
 </section>
 
 @code {
  [Parameter] public EventCallback<SelectedScanner> ScannerReady { get; set; }
+ [Parameter] public bool Disabled { get; set; }
+ [Parameter] public EventCallback<bool> BusyChanged { get; set; }
  private ScannerNetworkDiscoveryResult? result;
  private ScannerSelectionResult? selection;
  private string? validatingId, lastAttemptedId;
- private bool discovering, loadingSaneCapabilities;
- private bool busy => discovering || validatingId is not null;
+ private string? pending, operationError;
+ private bool Busy => Disabled || pending is not null;
 
- private async Task DiscoverAsync()
+ protected override void OnParametersSet()
  {
-  discovering = true; selection = null;
-  try { result = await Discovery.DiscoverAsync(default); }
-  finally { discovering = false; }
+  if (Disabled) selection = null;
  }
 
- private async Task SelectAsync(string discoveryId)
+ private Task DiscoverAsync() => RunAsync("Searching the local network for compatible scanners …", async token =>
  {
-  validatingId = discoveryId; lastAttemptedId = discoveryId; selection = null;
-  try
-  {
-   selection = await Discovery.SelectAsync(discoveryId, default);
-   if (selection is not { Succeeded: true, Scanner: { } selected }) return;
+  result = null;
+  result = await Discovery.DiscoverAsync(token);
+ });
 
-   loadingSaneCapabilities = true;
-   var sane = await Scanner.DiscoverAsync(default);
-   if (!sane.Succeeded || sane.SelectedDevice is null || sane.Capabilities is null)
+ private Task SelectAsync(string discoveryId) => RunAsync("Validating scanner capabilities …", async token =>
+ {
+   validatingId = discoveryId; lastAttemptedId = discoveryId;
+   var validated = await Discovery.SelectAsync(discoveryId, token);
+   if (validated is not { Succeeded: true, Scanner: { } selected }) { selection = validated; return; }
+
+   pending = "Reading scanner backend capabilities …";
+   StateHasChanged();
+   var sane = await Scanner.DiscoverAsync(token);
+   if (!sane.Succeeded || sane.SelectedDevice is null || sane.Capabilities?.Sources.Count is not > 0)
    {
-    selection = selection with { Diagnostic = sane.Diagnostic ?? "The scanner backend did not return usable capabilities." };
+    operationError = sane.Diagnostic ?? "The scanner was saved, but the backend did not return usable capabilities. Check the scanner and try again.";
     return;
    }
 
-   var ready = await Discovery.SaveSaneProfileAsync(selected.Id, sane.SelectedDevice, sane.Capabilities, default);
-   selection = selection with { Scanner = ready };
+   var ready = await Discovery.SaveSaneProfileAsync(selected.Id, sane.SelectedDevice, sane.Capabilities, token);
    await ScannerReady.InvokeAsync(ready);
+   selection = validated with { Scanner = ready };
+ });
+
+ private async Task RunAsync(string description, Func<CancellationToken, Task> action)
+ {
+  if (Busy) return;
+  operationError = null;
+  using var operation = Operations.TryBegin();
+  if (operation is null) { operationError = "Another scanner setup action is still running. Try again when it finishes."; return; }
+  pending = description; selection = null;
+  try
+  {
+   await BusyChanged.InvokeAsync(true);
+   await action(operation.Token);
   }
-  finally { loadingSaneCapabilities = false; validatingId = null; }
+  catch (OperationCanceledException) { operationError = "Scanner operation was cancelled or timed out. Check the scanner and try again."; }
+  catch (TimeoutException) { operationError = "Scanner operation timed out. Check the scanner and try again."; }
+  catch (Exception exception)
+  {
+   Logger.LogWarning("Scanner setup did not complete ({FailureType})", exception.GetType().Name);
+   operationError = "Scanner setup could not finish. Check the scanner and try again.";
+  }
+  finally
+  {
+   validatingId = null; pending = null;
+   await BusyChanged.InvokeAsync(false);
+  }
  }
 
  private static string SuccessMessage(SelectedScanner scanner, string? diagnostic) =>

@@ -212,7 +212,7 @@ public sealed class ManualDuplexWorkflow(
         .Where(path => Path.GetFullPath(path).StartsWith(Path.GetFullPath(directory) + Path.DirectorySeparatorChar, StringComparison.Ordinal) && File.Exists(path)).ToArray();
     private void Update(ManualDuplexSnapshot snapshot) { lock (gate) Current = snapshot; Changed?.Invoke(); }
     private void Cancelled(Guid id) { DeleteSession(SessionDirectory(id)); Update(new(id, ManualDuplexState.Cancelled, 0, 0, 0, "Duplex scan cancelled; incomplete pages were removed.", DateTimeOffset.UtcNow)); }
-    private void Failed(Guid id, Exception exception) { DeleteSession(SessionDirectory(id)); Update(new(id, ManualDuplexState.Failed, 0, 0, 0, "Duplex scan failed. Check the scanner and stack, then restart.", DateTimeOffset.UtcNow)); logger.LogWarning("Manual duplex session {SessionId} failed: {FailureType}", id, exception.GetType().Name); }
+    private void Failed(Guid id, Exception exception) { DeleteSession(SessionDirectory(id)); Update(new(id, ManualDuplexState.Failed, 0, 0, 0, exception is ScanSourceUnavailableException ? exception.Message : "Duplex scan failed. Check the scanner and stack, then restart.", DateTimeOffset.UtcNow)); logger.LogWarning("Manual duplex session {SessionId} failed: {FailureType}", id, exception.GetType().Name); }
     private static void DeleteSession(string path) { if (Directory.Exists(path)) Directory.Delete(path, true); }
     public void Dispose() => cancellation?.Cancel();
 }

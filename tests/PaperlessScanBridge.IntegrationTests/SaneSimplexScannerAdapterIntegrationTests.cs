@@ -13,7 +13,19 @@ public sealed class SaneSimplexScannerAdapterIntegrationTests
         var root = Path.Combine(Path.GetTempPath(), "simplex-process-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
         var command = Path.Combine(root, "fake-scanimage");
-        await File.WriteAllTextAsync(command, "#!/bin/sh\nfor arg in \"$@\"; do case $arg in --batch=*) pattern=${arg#--batch=};; esac; done\nprintf page > \"$(printf \"$pattern\" 1)\"\nprintf page > \"$(printf \"$pattern\" 2)\"\n");
+        await File.WriteAllTextAsync(command, """
+            #!/bin/sh
+            if [ "$1" = --help ]; then
+                [ "$2" = --device-name ] && [ "$3" = device ] || exit 21
+                printf '%s\n' '--source Flatbed|ADF Simplex [Flatbed]'
+                exit 0
+            fi
+            [ "$1" = --device-name ] && [ "$2" = device ] || exit 22
+            [ "$3" = --source ] && [ "$4" = 'ADF Simplex' ] || exit 23
+            for arg in "$@"; do case $arg in --batch=*) pattern=${arg#--batch=};; esac; done
+            printf page > "$(printf "$pattern" 1)"
+            printf page > "$(printf "$pattern" 2)"
+            """);
         File.SetUnixFileMode(command, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         try
         {

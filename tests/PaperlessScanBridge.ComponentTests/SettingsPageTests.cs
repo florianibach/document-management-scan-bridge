@@ -14,6 +14,7 @@ public sealed class SettingsPageTests : BunitContext
     public SettingsPageTests()
     {
         Services.AddSingleton(new PaperlessOptions());
+        Services.AddSingleton(new ScannerSetupOperationGate(TimeSpan.FromMinutes(1)));
         notifications = JSInterop.SetupModule("./scanNotifications.js");
         notifications.Setup<string>("getState").SetResult("disabled");
         notifications.Setup<string>("enable").SetResult("enabled");
@@ -150,6 +151,35 @@ public sealed class SettingsPageTests : BunitContext
         await page.FindAll("button").Single(button => button.TextContent.Contains("Confirm forget")).ClickAsync(new());
         Assert.Contains("A scan is active", page.Markup);
         Assert.Contains("Finish or cancel it", page.Markup);
+    }
+
+    [Fact]
+    public async Task ForgetLocksBothScannerGroupsAndRestoresThemAfterTimeoutAndRetry()
+    {
+        var operation = new TaskCompletionSource<ForgetScannerResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var discovery = new SavedScannerDiscoveryStub { Pending = operation.Task };
+        Services.AddSingleton<IProfileDefaultsService>(new DefaultsStub());
+        Services.AddSingleton<IScannerDiscoveryService>(discovery);
+        Services.AddSingleton<IScanner>(new ScannerStub());
+        Services.AddSingleton<IProfileServiceConfigurationService>(new AnonymousConfigurationStub());
+        Services.AddSingleton<IPaperlessClient>(new PaperlessStub());
+        var page = Render<Settings>();
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Forget scanner")).ClickAsync(new());
+        var pending = page.FindAll("button").Single(button => button.TextContent.Contains("Confirm forget")).ClickAsync(new());
+        page.WaitForAssertion(() =>
+        {
+            Assert.Equal(2, page.FindAll("fieldset[aria-busy=true][disabled]").Count);
+            Assert.Contains("Forgetting the saved scanner", page.FindAll("[role=status]").Single(status => status.TextContent.Contains("Forgetting")).TextContent);
+            Assert.False(page.Find("#load-paperless-choices").HasAttribute("disabled"));
+        });
+        operation.SetException(new TimeoutException());
+        await pending;
+        Assert.Contains("timed out", page.Find("#forget-scanner-status").TextContent);
+        Assert.Empty(page.FindAll("fieldset[disabled]"));
+        discovery.Pending = Task.FromResult(new ForgetScannerResult(true, null, "The scanner was forgotten."));
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Confirm forget")).ClickAsync(new());
+        Assert.Contains("was forgotten", page.Find("#forget-scanner-status").TextContent);
+        Assert.DoesNotContain("Forget scanner", page.Markup);
     }
 
     [Fact]
@@ -329,9 +359,16 @@ public sealed class SettingsPageTests : BunitContext
     private sealed class SavedScannerDiscoveryStub : IScannerDiscoveryService
     {
         private readonly SelectedScanner scanner = new(3,"Office scanner","192.0.2.10",443,"https","https://192.0.2.10/eSCL",DateTimeOffset.UtcNow,"airscan:office",["ADF"],[300]);
-        public Task<IReadOnlyList<SelectedScanner>> GetSavedAsync(CancellationToken cancellationToken=default)=>Task.FromResult<IReadOnlyList<SelectedScanner>>([scanner]);
+        public Task<ForgetScannerResult>? Pending { get; set; }
+        private bool forgotten;
+        public Task<IReadOnlyList<SelectedScanner>> GetSavedAsync(CancellationToken cancellationToken=default)=>Task.FromResult<IReadOnlyList<SelectedScanner>>(forgotten ? [] : [scanner]);
         public Task<SelectedScanner?> GetSelectedAsync(CancellationToken cancellationToken=default)=>Task.FromResult<SelectedScanner?>(scanner);
-        public Task<ForgetScannerResult> ForgetAsync(long scannerId,CancellationToken cancellationToken=default)=>Task.FromResult(new ForgetScannerResult(false,scanner,"A scan is active on this scanner. Finish or cancel it, then try again.",true));
+        public async Task<ForgetScannerResult> ForgetAsync(long scannerId,CancellationToken cancellationToken=default)
+        {
+            var result = Pending is null ? new ForgetScannerResult(false, scanner, "A scan is active on this scanner. Finish or cancel it, then try again.", true) : await Pending;
+            forgotten = result.Succeeded;
+            return result;
+        }
         public Task<ScannerNetworkDiscoveryResult> DiscoverAsync(CancellationToken cancellationToken)=>throw new NotSupportedException();
         public Task<ScannerSelectionResult> SelectAsync(string discoveryId,CancellationToken cancellationToken)=>throw new NotSupportedException();
         public Task<ScannerSelectionResult> ActivateSavedAsync(long scannerId,CancellationToken cancellationToken)=>throw new NotSupportedException();
