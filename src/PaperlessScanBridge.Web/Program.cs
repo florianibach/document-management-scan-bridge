@@ -79,8 +79,7 @@ builder.Services.AddSingleton(sp => sp.GetRequiredService<Microsoft.Extensions.O
 builder.Services.AddSingleton<IScanner, SaneScanner>();
 builder.Services.AddSingleton<ISimplexScannerAdapter, SaneSimplexScannerAdapter>();
 builder.Services.AddScoped<ISimplexScanWorkflow, SimplexScanWorkflow>();
-// A workflow belongs to one interactive browser circuit. It must never leak the flip decision,
-// status, or cancellation controls into another independently connected browser.
+// For resumable scans these workflows are resolved in a dedicated server-side job scope.
 builder.Services.AddScoped<IManualDuplexWorkflow, ManualDuplexWorkflow>();
 builder.Services.AddScoped<IPageEditingSession, PageEditingSession>();
 builder.Services.AddScoped<IPdfCreationWorkflow, PdfCreationWorkflow>();
@@ -113,6 +112,8 @@ builder.Services.AddSingleton<IUserProfileRepository, UserProfileRepository>();
 builder.Services.AddSingleton<IProfileServiceConfigurationRepository, ProfileServiceConfigurationRepository>();
 builder.Services.AddSingleton<IScanSessionOwnerRepository, ScanSessionOwnerRepository>();
 builder.Services.AddScoped<ICurrentProfileAccessor, CurrentProfileAccessor>();
+builder.Services.AddScoped<ScanJobProfile>();
+builder.Services.AddSingleton<ScanSessions>();
 builder.Services.AddScoped<IProfileDefaultsService, ProfileDefaultsService>();
 builder.Services.AddScoped<IProfileServiceConfigurationService, ProfileServiceConfigurationService>();
 builder.Services.AddScoped<IScanSessionAccessService, ScanSessionAccessService>();
@@ -149,6 +150,7 @@ await using (var scope = app.Services.CreateAsyncScope())
     var db = scope.ServiceProvider.GetRequiredService<IDbContextFactory<BridgeDbContext>>();
     await using var context = await db.CreateDbContextAsync();
     await context.Database.MigrateAsync();
+    app.Services.GetRequiredService<ScanSessions>().RecoverInterruptedJobs();
     if (profileOptions.LegacyDefaultsMigration == LegacyDefaultsMigrationMode.Reset)
     {
         await context.ProfileDefaults.Where(x => x.ProfileId == "anonymous").ExecuteDeleteAsync();
@@ -186,8 +188,9 @@ app.MapPost("/api/scanners/{discoveryId}/select", async (string discoveryId, ISc
     }
     catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) { return Results.StatusCode(504); }
 });
-app.MapGet("/api/scan-sessions/{sessionId:guid}/pages/{fileName}", async (Guid sessionId, string fileName, TemporaryStorageOptions storage, IScanSessionAccessService access) =>
+app.MapGet("/api/scan-sessions/{sessionId:guid}/pages/{fileName}", async (Guid sessionId, string fileName, TemporaryStorageOptions storage, IScanSessionAccessService access, HttpContext http) =>
 {
+    http.Response.Headers.CacheControl = "no-store";
     if (!await access.CanAccessAsync(sessionId)) return Results.NotFound();
     if (Path.GetFileName(fileName) != fileName || !fileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase)) return Results.BadRequest();
     var root = Path.Combine(Path.GetFullPath(storage.Path), sessionId.ToString("N"));
@@ -196,15 +199,17 @@ app.MapGet("/api/scan-sessions/{sessionId:guid}/pages/{fileName}", async (Guid s
     var path = File.Exists(direct) ? direct : ordered;
     return File.Exists(path) ? Results.File(path, "image/png", enableRangeProcessing: true) : Results.NotFound();
 });
-app.MapGet("/api/scan-sessions/{sessionId:guid}/document", async (Guid sessionId, TemporaryStorageOptions storage, IScanSessionAccessService access) =>
+app.MapGet("/api/scan-sessions/{sessionId:guid}/document", async (Guid sessionId, TemporaryStorageOptions storage, IScanSessionAccessService access, HttpContext http) =>
 {
+    http.Response.Headers.CacheControl = "no-store";
     if (!await access.CanAccessAsync(sessionId)) return Results.NotFound();
     var path = Path.Combine(Path.GetFullPath(storage.Path), sessionId.ToString("N"), "document.pdf");
     return File.Exists(path) ? Results.File(path, "application/pdf", "scan.pdf", enableRangeProcessing: true) : Results.NotFound();
 });
-app.MapGet("/api/scan-sessions/{sessionId:guid}/documents/{documentId:guid}", async (Guid sessionId, Guid documentId, TemporaryStorageOptions storage, IScanSessionAccessService access) =>
+app.MapGet("/api/scan-sessions/{sessionId:guid}/documents/{documentId:guid}", async (Guid sessionId, Guid documentId, TemporaryStorageOptions storage, IScanSessionAccessService access, ScanSessions sessions, HttpContext http) =>
 {
-    if (!await access.CanAccessAsync(sessionId)) return Results.NotFound();
+    http.Response.Headers.CacheControl = "no-store";
+    if (!await access.CanAccessAsync(sessionId) || !await sessions.ContainsDocumentAsync(sessionId, documentId, http.RequestAborted)) return Results.NotFound();
     var path = Path.Combine(Path.GetFullPath(storage.Path), documentId.ToString("N"), "document.pdf");
     return File.Exists(path) ? Results.File(path, "application/pdf", $"scan-document-{documentId:N}.pdf", enableRangeProcessing: true) : Results.NotFound();
 });

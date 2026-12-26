@@ -49,6 +49,15 @@ public sealed class PageEditingSession(TemporaryStorageOptions storage, ILogger<
         Changed?.Invoke();
     }
 
+    public void Restore(PageEditingSnapshot snapshot)
+    {
+        lock (gate)
+        {
+            pages = snapshot.Pages.Select(page => new PageEntry(page.Id, page.FileName, page.RotationDegrees, page.Error)).ToList();
+            Current = snapshot;
+        }
+    }
+
     public void Delete(Guid pageId)
     {
         lock (gate)

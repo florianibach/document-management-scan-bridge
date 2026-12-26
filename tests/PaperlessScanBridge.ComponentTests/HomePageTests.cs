@@ -259,7 +259,7 @@ public sealed class HomePageTests : BunitContext
             Assert.Empty(page.FindAll("[data-testid='paperless-processing-hint']"));
         });
 
-        uploadGate.SetResult(new PaperlessResult(false, "Paperless rejected the upload.", PaperlessFailure.Server));
+        uploadGate.SetResult(new PaperlessResult(false, "Paperless rejected the upload.", PaperlessFailure.Authorization));
         await upload;
         page.WaitForAssertion(() => Assert.Contains("Paperless rejected the upload.", page.Markup));
         Assert.Empty(page.FindAll("[data-testid='paperless-processing-hint']"));

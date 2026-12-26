@@ -59,6 +59,9 @@ public sealed class ManualDuplexWorkflow(
     public event Action? Changed;
 
     public Task StartAsync(SimplexScanSettings scanSettings, CancellationToken cancellationToken = default)
+        => StartAsync(Guid.NewGuid(), scanSettings, cancellationToken);
+
+    public Task StartAsync(Guid id, SimplexScanSettings scanSettings, CancellationToken cancellationToken = default)
     {
         if (!scanSettings.Source.Contains("ADF", StringComparison.OrdinalIgnoreCase)
             && !scanSettings.Source.Contains("Feeder", StringComparison.OrdinalIgnoreCase))
@@ -70,7 +73,7 @@ public sealed class ManualDuplexWorkflow(
         {
             if (Current?.IsActive == true) throw new InvalidOperationException("A manual duplex session is already active.");
             cancellation?.Dispose();
-            sessionId = Guid.NewGuid();
+            sessionId = id;
             settings = scanSettings;
             fronts = [];
             source = cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
@@ -80,6 +83,23 @@ public sealed class ManualDuplexWorkflow(
         Changed?.Invoke();
         _ = CaptureFrontsAsync(sessionId, scanSettings, source);
         return Task.CompletedTask;
+    }
+
+    public void Restore(ManualDuplexSnapshot? snapshot, SimplexScanSettings scanSettings, CancellationToken stoppingToken)
+    {
+        if (snapshot?.State is ManualDuplexState.AwaitingFlipConfirmation or ManualDuplexState.PageCountMismatch)
+        {
+            var directory = Path.Combine(SessionDirectory(snapshot.SessionId), "fronts");
+            fronts = Directory.Exists(directory) ? Directory.GetFiles(directory, "page-*.png").Order(StringComparer.Ordinal).ToArray() : [];
+            if (fronts.Length != snapshot.FrontPageCount)
+                snapshot = snapshot with { State = ManualDuplexState.Failed, Message = "Saved front pages are missing. Start a new scan." };
+            else
+            {
+                settings = scanSettings;
+                cancellation = CancellationTokenSource.CreateLinkedTokenSource(stoppingToken);
+            }
+        }
+        Current = snapshot;
     }
 
     public Task ConfirmFlipAsync(bool lastBackIsBlank)

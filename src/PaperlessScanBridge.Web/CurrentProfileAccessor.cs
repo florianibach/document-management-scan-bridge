@@ -4,10 +4,16 @@ using PaperlessScanBridge.Application.Profiles;
 
 namespace PaperlessScanBridge.Web;
 
-public sealed class CurrentProfileAccessor(IHttpContextAccessor http, IUserProfileRepository users, IOptions<ProfileOptions> options) : ICurrentProfileAccessor
+public sealed class ScanJobProfile
+{
+    internal UserProfile? Owner { get; set; }
+}
+
+public sealed class CurrentProfileAccessor(IHttpContextAccessor http, IUserProfileRepository users, IOptions<ProfileOptions> options, ScanJobProfile? job = null) : ICurrentProfileAccessor
 {
     public Task<UserProfile> GetRequiredAsync(CancellationToken cancellationToken = default)
     {
+        if (job?.Owner is { } owner) return Task.FromResult(owner);
         if (options.Value.Mode == ProfileMode.Anonymous)
             return users.GetOrCreateAsync("scan-bridge", options.Value.AnonymousSubject, "Shared anonymous profile", cancellationToken);
 
