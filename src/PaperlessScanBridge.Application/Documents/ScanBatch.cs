@@ -3,7 +3,7 @@ using PaperlessScanBridge.Application.Scanning;
 
 namespace PaperlessScanBridge.Application.Documents;
 
-public enum BatchDocumentState { Pending, CreatingPdf, Ready, Uploading, Uploaded, Failed }
+public enum BatchDocumentState { Pending, CreatingPdf, Ready, Uploading, Uploaded, Failed, UploadOutcomeUnknown }
 
 public sealed record BatchDocumentMetadata(string? Title = null, int? CorrespondentId = null,
     int? DocumentTypeId = null, IReadOnlyList<int>? TagIds = null)
@@ -52,6 +52,17 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
     private string? profileId;
     private readonly SemaphoreSlim mutex = new(1, 1);
     private readonly SemaphoreSlim uploadMutex = new(1, 1);
+    public void Restore(ScanBatchSnapshot? batch, string owner) { profileId = owner; Current = batch; }
+    private const string UnknownUploadMessage = "Paperless may have accepted the document. Check Paperless before taking any further action. This upload will not be retried by Scan Bridge.";
+    public static ScanBatchSnapshot RecoverAfterRestart(ScanBatchSnapshot batch) => batch with
+    {
+        Documents = batch.Documents.Select(document => document.State switch
+        {
+            BatchDocumentState.Uploading => document with { State = BatchDocumentState.UploadOutcomeUnknown, Message = UnknownUploadMessage },
+            BatchDocumentState.CreatingPdf => document with { State = BatchDocumentState.Pending, Message = "PDF creation was interrupted and can be restarted." },
+            _ => document
+        }).ToArray()
+    };
     public ScanBatchSnapshot? Current { get; private set; }
     public event Action? Changed;
 
@@ -61,8 +72,7 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
         profileId = owner;
         var saved = await store.LoadAsync(pages.SessionId, owner, token);
         var splits = ResolveSplits(pages.Pages, saved);
-        Current = Build(pages.SessionId, pages.Pages, splits, saved?.Documents);
-        await PersistAsync(token);
+        await PersistAsync(Build(pages.SessionId, pages.Pages, splits, saved?.Documents), token);
         Changed?.Invoke();
     }
 
@@ -75,8 +85,7 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
         if (index == allPages.Length) throw new InvalidOperationException("A split cannot follow the final page.");
         var splits = Current.SplitPoints.ToHashSet();
         if (!splits.Add(index)) splits.Remove(index);
-        Current = Build(Current.SessionId, allPages, splits.Order().ToArray(), Current.Documents);
-        await PersistAsync(token); Changed?.Invoke();
+        await PersistAsync(Build(Current.SessionId, allPages, splits.Order().ToArray(), Current.Documents), token); Changed?.Invoke();
     }
 
     public Task SetMetadataAsync(Guid documentId, BatchDocumentMetadata metadata, CancellationToken token = default) =>
@@ -85,7 +94,7 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
     public async Task CreatePdfAsync(Guid documentId, CancellationToken token = default)
     {
         var document = Find(documentId);
-        if (document.State == BatchDocumentState.Uploaded) return;
+        if (document.State is BatchDocumentState.Uploaded or BatchDocumentState.UploadOutcomeUnknown or BatchDocumentState.Uploading) return;
         await SetStateAsync(documentId, BatchDocumentState.CreatingPdf, "Creating PDF …", token);
         try { await processor.CreatePdfAsync(Current!.SessionId, Find(documentId), token); await SetStateAsync(documentId, BatchDocumentState.Ready, "PDF ready.", token); }
         catch (OperationCanceledException) { await SetStateAsync(documentId, BatchDocumentState.Failed, "PDF creation cancelled; retry is available.", CancellationToken.None); }
@@ -98,16 +107,17 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
         try
         {
         var document = Find(documentId);
-        if (document.State == BatchDocumentState.Uploaded) return;
+            if (document.State is BatchDocumentState.Uploaded or BatchDocumentState.UploadOutcomeUnknown or BatchDocumentState.Uploading) return;
         if (document.State != BatchDocumentState.Ready) await CreatePdfAsync(documentId, token);
         document = Find(documentId); if (document.State != BatchDocumentState.Ready) return;
         await SetStateAsync(documentId, BatchDocumentState.Uploading, "Uploading …", token);
         try
         {
             var result = await processor.UploadAsync(Current!.SessionId, Find(documentId), token);
-            await MutateAsync(documentId, value => value with { State = result.Succeeded ? BatchDocumentState.Uploaded : BatchDocumentState.Failed, Message = result.Message, TaskId = result.TaskId, Failure = result.Failure, DiagnosticId = result.DiagnosticId }, CancellationToken.None);
+            var uncertain = !result.Succeeded && result.Failure is PaperlessFailure.Timeout or PaperlessFailure.Network or PaperlessFailure.Server or PaperlessFailure.InvalidResponse or PaperlessFailure.Cancelled or PaperlessFailure.Unknown;
+            await MutateAsync(documentId, value => value with { State = result.Succeeded ? BatchDocumentState.Uploaded : uncertain ? BatchDocumentState.UploadOutcomeUnknown : BatchDocumentState.Failed, Message = uncertain ? UnknownUploadMessage : result.Message, TaskId = result.TaskId, Failure = result.Failure, DiagnosticId = result.DiagnosticId }, CancellationToken.None);
         }
-        catch (OperationCanceledException) { await SetStateAsync(documentId, BatchDocumentState.Failed, "Upload cancelled. Paperless may already have accepted the document; check Paperless before retrying.", CancellationToken.None); }
+        catch (Exception) { await SetStateAsync(documentId, BatchDocumentState.UploadOutcomeUnknown, UnknownUploadMessage, CancellationToken.None); }
         }
         finally { uploadMutex.Release(); }
     }
@@ -123,7 +133,7 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
         {
             EnsureLoaded(); var documents = Current!.Documents.Select(document => document.Id == id ? change(document) : document).ToArray();
             if (!documents.Any(document => document.Id == id)) throw new ArgumentException("The document is not part of this batch.", nameof(id));
-            Current = Current with { Documents = documents }; await PersistAsync(token);
+            await PersistAsync(Current with { Documents = documents }, token);
         }
         finally { mutex.Release(); }
         Changed?.Invoke();
@@ -131,7 +141,11 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
     private Task SetStateAsync(Guid id, BatchDocumentState state, string message, CancellationToken token) => MutateAsync(id, document => document with { State = state, Message = message }, token);
     private BatchDocument Find(Guid id) { EnsureLoaded(); return Current!.Documents.SingleOrDefault(document => document.Id == id) ?? throw new ArgumentException("The document is not part of this batch.", nameof(id)); }
     private void EnsureLoaded() { if (Current is null || profileId is null) throw new InvalidOperationException("No scan batch is loaded."); }
-    private Task PersistAsync(CancellationToken token) => store.SaveAsync(Current!, profileId!, token);
+    private async Task PersistAsync(ScanBatchSnapshot next, CancellationToken token)
+    {
+        await store.SaveAsync(next, profileId!, token);
+        Current = next;
+    }
 
     private static int[] ResolveSplits(IReadOnlyList<EditablePage> pages, ScanBatchSnapshot? saved)
     {
@@ -162,6 +176,7 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
 
     private static ScanBatchSnapshot Build(Guid sessionId, IReadOnlyList<EditablePage> pages, IReadOnlyList<int> splits, IReadOnlyList<BatchDocument>? previous)
     {
+        if (pages.Count == 0) return new(sessionId, [], []);
         var boundaries = new[] { 0 }.Concat(splits).Concat([pages.Count]).ToArray();
         var documents = new List<BatchDocument>();
         for (var i = 0; i < boundaries.Length - 1; i++)
@@ -169,7 +184,11 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
             var part = pages.Skip(boundaries[i]).Take(boundaries[i + 1] - boundaries[i]).ToArray();
             if (part.Length == 0) throw new InvalidOperationException("Empty documents are not allowed.");
             var old = previous?.FirstOrDefault(document => document.Pages.Select(page => page.Id).SequenceEqual(part.Select(page => page.Id)));
-            documents.Add(old is null ? new(Guid.NewGuid(), i + 1, part, new()) : old with { Number = i + 1, Pages = part });
+            documents.Add(old is null ? new(Guid.NewGuid(), i + 1, part, new()) : old with
+            {
+                Number = i + 1, Pages = part,
+                State = old.State == BatchDocumentState.Ready && !old.Pages.SequenceEqual(part) ? BatchDocumentState.Pending : old.State
+            });
         }
         return new(sessionId, splits, documents);
     }

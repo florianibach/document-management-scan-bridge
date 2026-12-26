@@ -7,26 +7,65 @@
 @inject IScanner Scanner
 @inject ScannerSetupOperationGate ScannerOperations
 @inject ILogger<Home> Logger
-@inject ISimplexScanWorkflow ScanWorkflow
-@inject IManualDuplexWorkflow DuplexWorkflow
-@inject IPageEditingSession PageEditor
+@inject ISimplexScanWorkflow CircuitScanWorkflow
+@inject IManualDuplexWorkflow CircuitDuplexWorkflow
+@inject IPageEditingSession CircuitPageEditor
 @inject IPdfCreationWorkflow PdfWorkflow
 @inject IPaperlessClient PaperlessClient
 @inject IPaperlessUploadWorkflow UploadWorkflow
 @inject IProfileDefaultsService Profiles
 @inject IProfileServiceConfigurationService ServiceConfiguration
 @inject IScanSessionAccessService SessionAccess
-@inject IScanBatchWorkflow BatchWorkflow
+@inject IScanBatchWorkflow CircuitBatchWorkflow
 @inject ICurrentProfileAccessor CurrentProfile
 @inject IJSRuntime JS
+@inject IServiceProvider Services
+@inject NavigationManager Navigation
 @implements IAsyncDisposable
 @rendermode InteractiveServer
 
 <PageTitle>Scan</PageTitle>
 <header class="page-heading"><h1>Scan</h1><p>Prepare, capture, review, and safely send a document.</p></header>
+@if (SessionId is not null)
+{
+ <a href="/" data-enhance-nav="false">Back to open scans and preparation</a>
+ @if (session is null && sessionProfile is not null) { <div class="alert alert-info mt-2" role="status">This scan is no longer open or is not available in this profile.</div> }
+}
+else if (Sessions is not null && openScans.Count > 0)
+{
+ <section class="card mt-3 mb-3"><div class="card-body">
+  <h2 class="h5">Open scans</h2>
+   <div class="row g-3 mb-3">
+   @foreach (var entry in openScans)
+   {
+    <div class="col-12 col-md-6"><article class="card h-100 border shadow-sm"><div class="card-body d-flex flex-column">
+     <h3 class="h6 mb-1">Scan · @entry.CreatedAt.ToLocalTime().ToString("g")</h3>
+     <p class="text-body-secondary mb-3" role="status">@entry.Status</p>
+     @if (discardCandidate == entry.Id)
+     {
+      <div class="alert alert-warning" role="alert">Discard this session? It will disappear from Open scans. Files remain on the server. Documents already sent to Paperless are not removed.</div>
+      <div class="d-flex gap-2 mt-auto"><button class="btn btn-danger flex-fill" @onclick="() => DiscardAsync(entry.Id)">Confirm discard</button><button class="btn btn-outline-secondary" @onclick="() => discardCandidate = null">Cancel</button></div>
+     }
+     else
+     {
+      <div class="d-flex gap-2 mt-auto"><a class="btn btn-primary flex-fill" href="@($"/scan/{entry.Id:D}")" data-enhance-nav="false">Continue scan</a><button class="btn btn-outline-danger" @onclick="() => discardCandidate = entry.Id" aria-label="@($"Discard scan from {entry.CreatedAt.ToLocalTime():g}")">Discard</button></div>
+     }
+    </div></article></div>
+   }
+   </div>
+  <button class="btn btn-outline-secondary" @onclick="RefreshOpenScans">Refresh open scans</button>
+ </div></section>
+}
+@if (commandMessage is not null) { <div class="alert alert-warning mt-2" role="status">@commandMessage</div> }
+@if (SessionId is null || session is not null)
+{
 <WorkflowStepper Current="@CurrentWorkflowStep" DocumentNumber="@ActiveBatchDocumentNumber" DocumentCount="@ActiveBatchDocumentCount" />
 @if (CurrentWorkflowStep == "Prepare" && !string.IsNullOrWhiteSpace(message)) { <div class="alert alert-info" role="status">@message</div> }
-@if (CurrentWorkflowStep == "Prepare")
+@if (CurrentWorkflowStep == "Prepare" && session is not null)
+{
+ <div class="alert alert-warning mt-3" role="status">@(ScanWorkflow.Current?.Message ?? DuplexWorkflow.Current?.Message ?? "The scan did not start. Return to preparation to start a new one.")</div>
+}
+else if (CurrentWorkflowStep == "Prepare")
 {
 <section class="card mt-4 scan-panel">
  <div class="card-body">
@@ -111,16 +150,23 @@
 
 @if (CurrentWorkflowStep == "Scan")
 {
- <AppStateCard Kind="loading" Title="Scan running" Message="The scanner is working. Keep this browser window open." Loading="true">
+ <AppStateCard Kind="loading" Title="Scan status" Message="@(session is null ? "The scanner is working. Keep this browser window open." : "You can return to this scan from Open scans.")" Loading="@(DuplexWorkflow.Current?.State is not (ManualDuplexState.AwaitingFlipConfirmation or ManualDuplexState.PageCountMismatch))">
   <ChildContent>
-   @if (ScanWorkflow.Current?.State == ScanJobState.AwaitingUserDecision)
+   @if (ScanWorkflow.Current?.State is ScanJobState.AwaitingUserDecision or ScanJobState.RunningLong)
    {
-    <button class="btn btn-primary btn-lg w-100" @onclick="ContinueScanAsync">Scanner is still working — keep waiting</button>
+    @if (session is null) { <button class="btn btn-primary btn-lg w-100" @onclick="ContinueScanAsync">Scanner is still working — keep waiting</button> }
+    else { <p role="status">@ScanWorkflow.Current.Message</p> }
     <button class="btn btn-outline-danger btn-lg w-100 mt-2" @onclick="CancelScanAsync">Cancel scan now</button>
+   }
+   else if (session is not null && DuplexWorkflow.Current?.State == ManualDuplexState.PageCountMismatch)
+   {
+    <p role="status">@DuplexWorkflow.Current.Message</p>
+    <button class="btn btn-outline-danger" @onclick="CancelDuplexAsync">Cancel this scan</button>
    }
    else if (DuplexWorkflow.Current?.State == ManualDuplexState.AwaitingFlipConfirmation)
    {
     <p><strong>Flip the stack now:</strong> flip it as one unit, keep its order, and reload it in the same feed direction.</p>
+    @if (session is not null) { <label class="form-check mb-2"><input class="form-check-input" type="checkbox" @bind="finalBackIsBlank" /> The final back side is blank</label> }
     <button class="btn btn-success btn-lg w-100" @onclick="ConfirmFlipAsync">Scan back sides</button>
     <button class="btn btn-outline-danger btn-lg w-100 mt-2" @onclick="CancelDuplexAsync">Cancel duplex scan</button>
    }
@@ -153,7 +199,7 @@
        @if (scannedPage.IsAvailable)
        {
         <div class="preview-image-frame"><img loading="lazy" src="@PageUrl(preview.SessionId, scannedPage.FileName)" alt="@("Vorschau von Page " + scannedPage.Number)" style="transform: rotate(@(scannedPage.RotationDegrees)deg)" /></div>
-        <button class="btn btn-outline-primary w-100 mt-2" @onclick="() => PageEditor.Rotate(scannedPage.Id)" aria-label="@("Page um 90 Grad rotate")">↻ 90° rotate</button>
+        <button class="btn btn-outline-primary w-100 mt-2" @onclick="() => RotateAsync(scannedPage.Id)" aria-label="@("Page um 90 Grad rotate")">↻ 90° rotate</button>
        }
        else
        {
@@ -263,16 +309,17 @@ else if (CurrentWorkflowStep == "PDF" && PdfWorkflow.Current is { } currentPdf)
     <label class="form-label mt-3" for="batch-correspondent-@batchSend.Id">Correspondent</label><select id="batch-correspondent-@batchSend.Id" class="form-select form-select-lg" value="@batchSend.Metadata.CorrespondentId" @onchange="args => SetBatchCorrespondentAsync(batchSend.Id, args.Value?.ToString())"><option value="">Do not set</option>@foreach (var choice in paperlessMetadata.Correspondents) { <option value="@choice.Id">@choice.Name</option> }</select>
     <label class="form-label mt-3" for="batch-type-@batchSend.Id">Document type</label><select id="batch-type-@batchSend.Id" class="form-select form-select-lg" value="@batchSend.Metadata.DocumentTypeId" @onchange="args => SetBatchTypeAsync(batchSend.Id, args.Value?.ToString())"><option value="">Do not set</option>@foreach (var choice in paperlessMetadata.DocumentTypes) { <option value="@choice.Id">@choice.Name</option> }</select>
     <fieldset class="mt-3"><legend class="h6">Tags</legend>@foreach (var choice in paperlessMetadata.Tags) { <label class="form-check"><input class="form-check-input" type="checkbox" checked="@batchSend.Metadata.Tags.Contains(choice.Id)" @onchange="args => ToggleBatchTagAsync(batchSend.Id, choice.Id, args.Value is true)" /> @choice.Name</label> }</fieldset>
-    <button class="btn btn-success btn-lg w-100 mt-3" @onclick="() => UploadBatchAsync(batchSend.Id)" disabled="@(batchSend.State is BatchDocumentState.Uploading or BatchDocumentState.CreatingPdf)">@(batchSend.State == BatchDocumentState.Failed ? "Retry send" : "Send to Paperless")</button>
+    <button class="btn btn-success btn-lg w-100 mt-3" @onclick="() => UploadBatchAsync(batchSend.Id)" disabled="@(batchSend.State is BatchDocumentState.Uploading or BatchDocumentState.CreatingPdf or BatchDocumentState.UploadOutcomeUnknown)">@(batchSend.State == BatchDocumentState.Failed ? "Retry send" : "Send to Paperless")</button>
    }
    @if (batchSend.State == BatchDocumentState.Failed && !string.IsNullOrWhiteSpace(batchSend.Message))
    {
     <div class="alert alert-danger mt-3 paperless-operation-error" role="alert" aria-live="assertive">
      <strong>Document @batchSend.Number could not be confirmed as sent.</strong> @batchSend.Message
      @if (!string.IsNullOrWhiteSpace(batchSend.DiagnosticId)) { <div class="mt-2">Diagnostic ID: <code>@batchSend.DiagnosticId</code></div> }
-     <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-danger" @onclick="() => UploadBatchAsync(batchSend.Id)">Retry send</button>@if (NeedsPaperlessSettings(batchSend.Failure)) { <a class="btn btn-outline-danger" href="/settings#paperless-connection">Open Paperless settings</a> }<button class="btn btn-outline-secondary" @onclick="() => BatchWorkflow.DismissUploadErrorAsync(batchSend.Id)">Dismiss</button></div>
+     <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-danger" @onclick="() => UploadBatchAsync(batchSend.Id)">Retry send</button>@if (NeedsPaperlessSettings(batchSend.Failure)) { <a class="btn btn-outline-danger" href="/settings#paperless-connection">Open Paperless settings</a> }<button class="btn btn-outline-secondary" @onclick="() => EditAsync(() => BatchWorkflow.DismissUploadErrorAsync(batchSend.Id))">Dismiss</button></div>
     </div>
    }
+   else if (batchSend.State == BatchDocumentState.UploadOutcomeUnknown) { <div class="alert alert-warning mt-3" role="alert"><strong>Upload outcome unknown.</strong> @batchSend.Message @if (PaperlessHomeUrl is not null) { <a href="@PaperlessHomeUrl" target="_blank" rel="noopener noreferrer">Open Paperless</a> }</div> }
    else if (!string.IsNullOrWhiteSpace(batchSend.Message)) { <div class="alert alert-info mt-3">@batchSend.Message</div> }
    <button class="btn btn-outline-secondary btn-lg w-100 mt-2" @onclick="ShowBatchReview">Back to review</button>
   }
@@ -327,7 +374,20 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
 }
 
 
+}
 @code {
+    [Parameter] public Guid? SessionId { get; set; }
+    private ScanSessions? Sessions => Services.GetService<ScanSessions>();
+    private ScanSession? session;
+    private UserProfile? sessionProfile;
+    private IReadOnlyList<OpenScan> openScans = [];
+    private long renderedRevision;
+    private string? commandMessage;
+    private Guid? discardCandidate;
+    private ISimplexScanWorkflow ScanWorkflow => session?.Simplex ?? CircuitScanWorkflow;
+    private IManualDuplexWorkflow DuplexWorkflow => session?.Duplex ?? CircuitDuplexWorkflow;
+    private IPageEditingSession PageEditor => session?.Editor ?? CircuitPageEditor;
+    private IScanBatchWorkflow BatchWorkflow => session?.Batch ?? CircuitBatchWorkflow;
     private string? message;
     private string? scannerPending;
     private bool scannerLoading => scannerPending is not null;
@@ -379,6 +439,21 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
 
     protected override async Task OnInitializedAsync()
     {
+        if (Sessions is { } sessions)
+        {
+            sessionProfile = await CurrentProfile.GetRequiredAsync();
+            if (SessionId is { } id)
+            {
+                session = sessions.Open(sessionProfile, id);
+                if (session is null) return;
+                paperlessBaseUrl = (await ServiceConfiguration.GetEffectiveAsync()).BaseUrl;
+                session.Changed += OnSavedSessionChanged;
+                await session.EnsureReviewAsync();
+                SelectOutstandingDocument();
+                return;
+            }
+            RefreshOpenScans();
+        }
         ScanWorkflow.Changed += OnScanChanged;
         DuplexWorkflow.Changed += OnScanChanged;
         PageEditor.Changed += OnEditorChanged;
@@ -410,8 +485,55 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
     }
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
+        renderedRevision = session?.Revision ?? 0;
         if (!firstRender) return;
         notificationModule = await JS.InvokeAsync<IJSObjectReference>("import", "./scanNotifications.js");
+        if (session is not null) await NotifyCurrentStateAsync();
+    }
+    private void RefreshOpenScans() { if (sessionProfile is { } profile) openScans = Sessions!.List(profile); }
+    private async Task DiscardAsync(Guid id)
+    {
+        commandMessage = null;
+        try
+        {
+            if (sessionProfile is null || !await Sessions!.DiscardAsync(sessionProfile, id))
+                commandMessage = "The scan cannot be discarded while a scan, upload, or another action is active. Cancel the scan or wait for the action to finish.";
+        }
+        catch (Exception exception) { Logger.LogWarning(exception, "Scan could not be discarded"); commandMessage = "The scan could not be discarded. Please try again."; }
+        finally { discardCandidate = null; RefreshOpenScans(); }
+    }
+    private void OnSavedSessionChanged() => _ = InvokeAsync(async () =>
+    {
+        if (session is null) return;
+        try { if (PageEditor.Current is null) await session.EnsureReviewAsync(); await NotifyCurrentStateAsync(); }
+        catch (Exception exception) { Logger.LogWarning(exception, "Cannot refresh saved scan view"); commandMessage = "The scan could not be refreshed. Reopen it from Open scans."; }
+        StateHasChanged();
+    });
+    private void SelectOutstandingDocument()
+    {
+        var outstanding = BatchWorkflow.Current?.Documents.FirstOrDefault(d => d.State != BatchDocumentState.Uploaded);
+        if (outstanding is null) return;
+        var send = outstanding.State is BatchDocumentState.Ready or BatchDocumentState.UploadOutcomeUnknown or BatchDocumentState.Uploading;
+        if (send || BatchWorkflow.Current!.CompletedCount > 0)
+        {
+            activeBatchDocumentId = outstanding.Id;
+            displayedStep = send ? "Send" : "Review";
+        }
+    }
+    private async Task EditAsync(Func<Task> edit)
+    {
+        commandMessage = null;
+        try
+        {
+            if (session is null) await edit();
+            else if (!await session.ExecuteAsync(renderedRevision, edit))
+                commandMessage = "This scan changed or another action is running. Check the current state and try again.";
+        }
+        catch (Exception exception) when (session is not null)
+        {
+            Logger.LogWarning(exception, "Scan command could not be applied");
+            commandMessage = "This action is no longer available. Check the current scan state.";
+        }
     }
     private void OnScanChanged() => _ = InvokeAsync(async () =>
     {
@@ -441,65 +563,101 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
     private static string PageUrl(Guid sessionId, string fileName) => $"/api/scan-sessions/{sessionId:D}/pages/{Uri.EscapeDataString(fileName)}";
     private static string PdfUrl(Guid sessionId) => $"/api/scan-sessions/{sessionId:D}/document";
     private static string BatchPdfUrl(Guid sessionId, Guid documentId) => $"/api/scan-sessions/{sessionId:D}/documents/{documentId:D}";
-    private Task ToggleSplitAsync(Guid pageId) => BatchWorkflow.ToggleSplitAfterAsync(pageId);
+    private Task ToggleSplitAsync(Guid pageId) => EditAsync(() =>
+    {
+        if (session is not null && BatchWorkflow.Current?.Documents.Any(IsProtectedDocument) == true)
+            throw new InvalidOperationException("Document boundaries cannot be changed after submission.");
+        return BatchWorkflow.ToggleSplitAfterAsync(pageId);
+    });
     private Task SetBatchTitleAsync(Guid documentId, string? title)
-    { var document = BatchWorkflow.Current!.Documents.Single(value => value.Id == documentId); return BatchWorkflow.SetMetadataAsync(documentId, document.Metadata with { Title = title }); }
+    => EditMetadataAsync(documentId, metadata => metadata with { Title = title });
     private Task SetBatchCorrespondentAsync(Guid id, string? value)
-    { var document = BatchWorkflow.Current!.Documents.Single(item => item.Id == id); return BatchWorkflow.SetMetadataAsync(id, document.Metadata with { CorrespondentId = int.TryParse(value, out var parsed) ? parsed : null }); }
+    => EditMetadataAsync(id, metadata => metadata with { CorrespondentId = int.TryParse(value, out var parsed) ? parsed : null });
     private Task SetBatchTypeAsync(Guid id, string? value)
-    { var document = BatchWorkflow.Current!.Documents.Single(item => item.Id == id); return BatchWorkflow.SetMetadataAsync(id, document.Metadata with { DocumentTypeId = int.TryParse(value, out var parsed) ? parsed : null }); }
+    => EditMetadataAsync(id, metadata => metadata with { DocumentTypeId = int.TryParse(value, out var parsed) ? parsed : null });
     private Task ToggleBatchTagAsync(Guid id, int tag, bool selected)
-    { var document = BatchWorkflow.Current!.Documents.Single(item => item.Id == id); var tags = document.Metadata.Tags.ToHashSet(); if (selected) tags.Add(tag); else tags.Remove(tag); return BatchWorkflow.SetMetadataAsync(id, document.Metadata with { TagIds = tags.ToArray() }); }
+    => EditMetadataAsync(id, metadata => { var tags = metadata.Tags.ToHashSet(); if (selected) tags.Add(tag); else tags.Remove(tag); return metadata with { TagIds = tags.ToArray() }; });
+    private Task EditMetadataAsync(Guid id, Func<BatchDocumentMetadata, BatchDocumentMetadata> change) => EditAsync(() =>
+    {
+        var document = BatchWorkflow.Current!.Documents.Single(item => item.Id == id);
+        if (session is not null && IsProtectedDocument(document)) throw new InvalidOperationException("This document cannot be edited after submission.");
+        return BatchWorkflow.SetMetadataAsync(id, change(document.Metadata));
+    });
+    private static bool IsProtectedDocument(BatchDocument d) => d.State is BatchDocumentState.Uploaded or BatchDocumentState.Uploading or BatchDocumentState.UploadOutcomeUnknown;
     private void BeginBatchDocuments()
     {
         activeBatchDocumentId = NextBatchDocument?.Id ?? BatchWorkflow.Current?.Documents.FirstOrDefault()?.Id;
         displayedStep = "Review";
     }
-    private async Task CreateBatchPdfAsync(Guid documentId)
-    { activeBatchDocumentId = documentId; displayedStep = "PDF"; await BatchWorkflow.CreatePdfAsync(documentId); }
+    private Task CreateBatchPdfAsync(Guid documentId) => EditAsync(async () =>
+    { activeBatchDocumentId = documentId; displayedStep = "PDF"; await BatchWorkflow.CreatePdfAsync(documentId); });
     private void ShowBatchReview() => displayedStep = "Review";
     private void ShowBatchSend() => displayedStep = "Send";
     private void ContinueNextBatchDocument() { activeBatchDocumentId = NextBatchDocument?.Id; displayedStep = "Review"; paperlessMessage = null; }
     private async Task UploadBatchAsync(Guid documentId)
     {
         if (paperlessMetadata is null) await LoadPaperlessAsync();
-        if (!paperlessError) { displayedStep = "Send"; await BatchWorkflow.UploadAsync(documentId); }
+        if (!paperlessError) await EditAsync(async () => { displayedStep = "Send"; await BatchWorkflow.UploadAsync(documentId); });
     }
     private async Task CreatePdfAsync() { displayedStep = null; if (PageEditor.Current is { } session) await PdfWorkflow.CreateAsync(session); }
     private Task CancelPdfAsync() => PdfWorkflow.CancelAsync();
     private void ShowReview() => displayedStep = "Review";
-    private void ShowPreparation() => displayedStep = "Prepare";
-    private void StartNewDocument() { displayedStep = "Prepare"; activeBatchDocumentId = null; paperlessMetadata = null; paperlessMessage = null; }
+    private void ShowPreparation() { if (session is not null) Navigation.NavigateTo("/", forceLoad: true); else displayedStep = "Prepare"; }
+    private void StartNewDocument() { if (session is not null) { ShowPreparation(); return; } displayedStep = "Prepare"; activeBatchDocumentId = null; paperlessMetadata = null; paperlessMessage = null; }
     private Task CancelActiveScanAsync() => ScanWorkflow.Current?.IsActive == true ? CancelScanAsync() : CancelDuplexAsync();
     private string PdfStatusLabel => PdfWorkflow.Current?.State switch { PdfCreationState.Completed => "Ready", PdfCreationState.Cancelled => "Cancelled", PdfCreationState.Failed => "Failed", _ => "Running" };
     private string PdfStatusClass => PdfWorkflow.Current?.State switch { PdfCreationState.Completed => "alert-success", PdfCreationState.Cancelled => "alert-warning", PdfCreationState.Failed => "alert-danger", _ => "alert-info" };
     private void RequestDelete(Guid id) => deleteCandidate = id;
     private void CancelDelete() => deleteCandidate = null;
-    private async Task ConfirmDelete(Guid id) { PageEditor.Delete(id); deleteCandidate = null; await ReloadBatchAsync(); }
+    private Task ConfirmDelete(Guid id) => EditPageAsync(id, () => { PageEditor.Delete(id); deleteCandidate = null; });
+    private Task RotateAsync(Guid id) => EditPageAsync(id, () => PageEditor.Rotate(id));
+    private Task EditPageAsync(Guid id, Action edit) => EditAsync(async () =>
+    {
+        if (session is not null && BatchWorkflow.Current?.Documents.Any(d => IsProtectedDocument(d) && d.Pages.Any(p => p.Id == id)) == true)
+            throw new InvalidOperationException("A submitted document cannot be edited.");
+        if (session is not null)
+        {
+            var before = session.Editor.Current!;
+            try { edit(); await BatchWorkflow.LoadAsync(PageEditor.Current!, sessionProfile!.Id); }
+            catch { session.Editor.Restore(before); throw; }
+        }
+        else { edit(); await ReloadBatchAsync(); }
+        if (activeBatchDocumentId is not null && ActiveBatchDocument is null) displayedStep = "Review";
+    });
     private async Task ReloadBatchAsync() { if (PageEditor.Current is { } pages) await BatchWorkflow.LoadAsync(pages, (await CurrentProfile.GetRequiredAsync()).Id); }
     private async Task StartScanAsync()
     {
         if (scannerLoading || !HasValidSource || IsScanning || DuplexWorkflow.Current?.IsActive == true) return;
         cancellingScanSessionId = null; displayedStep = null;
-        await ScanWorkflow.StartAsync(new(activeDeviceId!, scanSource, colorMode, resolution));
+        var settings = new SimplexScanSettings(activeDeviceId!, scanSource, colorMode, resolution);
+        if (Sessions is not null) await StartSavedScanAsync(settings, false);
+        else await ScanWorkflow.StartAsync(settings);
     }
     private async Task CancelScanAsync()
     {
         cancellingScanSessionId = ScanWorkflow.Current?.SessionId;
-        await ScanWorkflow.CancelAsync();
+        await EditAsync(ScanWorkflow.CancelAsync);
     }
     private Task ContinueScanAsync() => ScanWorkflow.ContinueAsync();
     private Task StartDuplexAsync()
     {
         if (scannerLoading || !HasAdf || IsScanning || DuplexWorkflow.Current?.IsActive == true) return Task.CompletedTask;
         cancellingDuplexSessionId = null; displayedStep = null;
-        return DuplexWorkflow.StartAsync(new(activeDeviceId!, DuplexSource!, colorMode, resolution));
+        var settings = new SimplexScanSettings(activeDeviceId!, DuplexSource!, colorMode, resolution);
+        return Sessions is not null ? StartSavedScanAsync(settings, true) : DuplexWorkflow.StartAsync(settings);
     }
-    private Task ConfirmFlipAsync() => DuplexWorkflow.ConfirmFlipAsync(finalBackIsBlank);
+    private async Task StartSavedScanAsync(SimplexScanSettings settings, bool duplex)
+    {
+        scannerPending = "Starting scan …";
+        try { var id = await Sessions!.StartAsync(sessionProfile!, settings, duplex); Navigation.NavigateTo($"/scan/{id:D}", forceLoad: true); }
+        catch (InvalidOperationException exception) { commandMessage = exception.Message; RefreshOpenScans(); }
+        finally { scannerPending = null; }
+    }
+    private Task ConfirmFlipAsync() => EditAsync(() => DuplexWorkflow.ConfirmFlipAsync(finalBackIsBlank));
     private async Task CancelDuplexAsync()
     {
         cancellingDuplexSessionId = DuplexWorkflow.Current?.SessionId;
-        await DuplexWorkflow.CancelAsync();
+        await EditAsync(DuplexWorkflow.CancelAsync);
     }
     private Task RestartDuplexAsync() => DuplexWorkflow.RestartAsync();
     private async Task NotifyCurrentStateAsync()
@@ -517,15 +675,15 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
                 await ShowNotificationAsync(cancellingDuplex.SessionId, cancellingDuplex.State.ToString(), "Duplex-Scan cancelled", cancellingDuplex.Message);
             return;
         }
-        if (ScanWorkflow.Current is { } scan && scan.State is ScanJobState.AwaitingUserDecision or ScanJobState.Completed or ScanJobState.Failed)
+        if (ScanWorkflow.Current is { } scan && scan.State is ScanJobState.AwaitingUserDecision or ScanJobState.RunningLong or ScanJobState.Completed or ScanJobState.Failed)
         {
             var eventName = scan.State == ScanJobState.AwaitingUserDecision
                 ? $"{scan.State}:{scan.TimeoutDecisionNumber}"
                 : scan.State.ToString();
             var notificationMessage = scan.State == ScanJobState.AwaitingUserDecision
-                ? "The scan is still running. Return to Scan Bridge to keep waiting or cancel the scan."
+                ? (session is null ? "The scan is still running. Return to Scan Bridge to keep waiting or cancel the scan." : scan.Message)
                 : scan.Message;
-            await ShowNotificationAsync(scan.SessionId, eventName, scan.State == ScanJobState.Completed ? "Scan completed" : scan.State == ScanJobState.Failed ? "Scan failed" : "Scan needs a decision", notificationMessage);
+            await ShowNotificationAsync(scan.SessionId, eventName, scan.State == ScanJobState.Completed ? "Scan completed" : scan.State == ScanJobState.Failed ? "Scan failed" : scan.State == ScanJobState.RunningLong ? "Scan taking longer" : "Scan needs a decision", notificationMessage);
         }
         if (DuplexWorkflow.Current is { } duplex && duplex.State is ManualDuplexState.AwaitingFlipConfirmation or ManualDuplexState.PageCountMismatch or ManualDuplexState.Completed or ManualDuplexState.Failed)
             await ShowNotificationAsync(duplex.SessionId, duplex.State.ToString(), duplex.State == ManualDuplexState.AwaitingFlipConfirmation ? "Flip the stack" : duplex.State == ManualDuplexState.Completed ? "Duplex scan completed" : duplex.State == ManualDuplexState.Failed ? "Duplex scan failed" : "Duplex scan needs a decision", duplex.Message);
@@ -534,6 +692,7 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
     { try { await notificationModule!.InvokeVoidAsync("show", title, message, $"{sessionId:N}:{state}"); } catch (JSDisconnectedException) { } }
     public async ValueTask DisposeAsync()
     {
+        if (session is not null) session.Changed -= OnSavedSessionChanged;
         ScanWorkflow.Changed -= OnScanChanged; DuplexWorkflow.Changed -= OnScanChanged; PageEditor.Changed -= OnEditorChanged; PdfWorkflow.Changed -= OnPdfChanged; UploadWorkflow.Changed -= OnUploadChanged;
         if (notificationModule is not null) try { await notificationModule.DisposeAsync(); } catch (JSDisconnectedException) { }
     }

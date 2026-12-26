@@ -34,7 +34,7 @@ public sealed class HomePageTests : BunitContext
         Services.AddSingleton(new BuildInformation("abc1234")); Services.AddSingleton<ICurrentProfileAccessor>(new CurrentProfileStub()); Services.AddSingleton<IScanSessionAccessService>(new SessionAccessStub()); Services.AddSingleton(Microsoft.Extensions.Options.Options.Create(new ProfileOptions())); Services.AddSingleton<AuthenticationStateProvider>(new AnonymousAuthenticationStateProvider());
         var layout = Render<MainLayout>(parameters => parameters.Add(value => value.Body, _ => { }));
         Assert.Contains("Scan", layout.Markup);
-        Assert.Contains("Documents", layout.Markup);
+        Assert.DoesNotContain("href=\"documents\"", layout.Markup);
         Assert.Contains("Settings", layout.Markup);
         Assert.Contains("Status", layout.Markup);
         Assert.Contains("Open account menu for anonymous household profile", layout.Markup);
@@ -259,7 +259,7 @@ public sealed class HomePageTests : BunitContext
             Assert.Empty(page.FindAll("[data-testid='paperless-processing-hint']"));
         });
 
-        uploadGate.SetResult(new PaperlessResult(false, "Paperless rejected the upload.", PaperlessFailure.Server));
+        uploadGate.SetResult(new PaperlessResult(false, "Paperless rejected the upload.", PaperlessFailure.Authorization));
         await upload;
         page.WaitForAssertion(() => Assert.Contains("Paperless rejected the upload.", page.Markup));
         Assert.Empty(page.FindAll("[data-testid='paperless-processing-hint']"));

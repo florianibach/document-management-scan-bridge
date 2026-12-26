@@ -5,7 +5,7 @@ using PaperlessScanBridge.Application.Configuration;
 namespace PaperlessScanBridge.Application.Scanning;
 
 public enum ScanColorMode { Color, Grayscale, BlackAndWhite }
-public enum ScanJobState { Queued, Running, AwaitingUserDecision, Completed, Cancelled, Failed }
+public enum ScanJobState { Queued, Running, AwaitingUserDecision, Completed, Cancelled, Failed, RunningLong }
 
 public sealed record SimplexScanSettings(string DeviceId, string Source, ScanColorMode ColorMode, int ResolutionDpi);
 public sealed record ScanCaptureResult(IReadOnlyList<string> PageFiles);
@@ -17,7 +17,7 @@ public interface ISimplexScannerAdapter
 
 public sealed record ScanJobSnapshot(Guid SessionId, ScanJobState State, int PageCount, string Message, DateTimeOffset UpdatedAt, int TimeoutDecisionNumber = 0)
 {
-    public bool IsActive => State is ScanJobState.Queued or ScanJobState.Running or ScanJobState.AwaitingUserDecision;
+    public bool IsActive => State is ScanJobState.Queued or ScanJobState.Running or ScanJobState.AwaitingUserDecision or ScanJobState.RunningLong;
 }
 
 public interface ISimplexScanWorkflow
@@ -44,6 +44,9 @@ public sealed class SimplexScanWorkflow(
     public event Action? Changed;
 
     public Task<ScanJobSnapshot> StartAsync(SimplexScanSettings settings, CancellationToken cancellationToken = default)
+        => StartAsync(Guid.NewGuid(), settings, false, cancellationToken);
+
+    public Task<ScanJobSnapshot> StartAsync(Guid sessionId, SimplexScanSettings settings, bool nonBlockingWarning, CancellationToken cancellationToken = default)
     {
         if (!SupportedResolutions.Contains(settings.ResolutionDpi))
             throw new ArgumentOutOfRangeException(nameof(settings), "The selected resolution is not supported.");
@@ -57,10 +60,10 @@ public sealed class SimplexScanWorkflow(
             if (Current?.IsActive == true) throw new InvalidOperationException("A scan job is already active.");
             cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             activeCancellation = cancellation;
-            queued = Current = new(Guid.NewGuid(), ScanJobState.Queued, 0, "Scanauftrag wurde eingereiht.", DateTimeOffset.UtcNow);
+            queued = Current = new(sessionId, ScanJobState.Queued, 0, "Scanauftrag wurde eingereiht.", DateTimeOffset.UtcNow);
         }
         Changed?.Invoke();
-        _ = RunAsync(queued.SessionId, settings, cancellation);
+        _ = RunAsync(queued.SessionId, settings, cancellation, nonBlockingWarning);
         return Task.FromResult(queued);
     }
 
@@ -84,7 +87,9 @@ public sealed class SimplexScanWorkflow(
         return Task.CompletedTask;
     }
 
-    private async Task RunAsync(Guid sessionId, SimplexScanSettings settings, CancellationTokenSource cancellation)
+    public void Restore(ScanJobSnapshot? snapshot) => Current = snapshot;
+
+    private async Task RunAsync(Guid sessionId, SimplexScanSettings settings, CancellationTokenSource cancellation, bool nonBlockingWarning)
     {
         var sessionDirectory = Path.Combine(Path.GetFullPath(storage.Path), sessionId.ToString("N"));
         try
@@ -99,6 +104,14 @@ public sealed class SimplexScanWorkflow(
                 var warning = Task.Delay(TimeSpan.FromSeconds(scannerOptions.ScanTimeoutSeconds), cancellation.Token);
                 if (await Task.WhenAny(captureTask, warning) == captureTask)
                 {
+                    capture = await captureTask;
+                    break;
+                }
+
+                if (nonBlockingWarning)
+                {
+                    Update(sessionId, ScanJobState.RunningLong, 0,
+                        "The scan is taking longer than expected. It will finish or stop at the scanner time limit; no response is needed.");
                     capture = await captureTask;
                     break;
                 }

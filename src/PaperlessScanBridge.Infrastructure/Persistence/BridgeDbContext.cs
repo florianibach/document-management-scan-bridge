@@ -17,6 +17,7 @@ public sealed class BridgeDbContext(DbContextOptions<BridgeDbContext> options) :
         modelBuilder.Entity<UserProfileEntity>().HasIndex(value => new { value.Issuer, value.Subject }).IsUnique();
         modelBuilder.Entity<ProfileServiceConfigurationEntity>().HasIndex(value => value.ProfileId).IsUnique();
         modelBuilder.Entity<ScanSessionOwnerEntity>().HasKey(value => value.SessionId);
+        modelBuilder.Entity<ScanSessionOwnerEntity>().HasIndex(value => value.ProfileId);
     }
 }
 
@@ -80,4 +81,5 @@ public sealed class ScanSessionOwnerEntity
     public Guid SessionId { get; set; }
     public required string ProfileId { get; set; }
     public DateTimeOffset CreatedAt { get; set; }
+    public string? SnapshotJson { get; set; }
 }

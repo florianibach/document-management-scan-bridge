@@ -84,11 +84,12 @@ public sealed class ScanBatchWorkflowTests
         await workflow.SetMetadataAsync(second.Id, new("Letter", 4, 5, [6]));
         await workflow.UploadAsync(first.Id); await workflow.UploadAsync(second.Id); await workflow.UploadAsync(first.Id);
         Assert.Equal(BatchDocumentState.Uploaded, workflow.Current.Documents[0].State);
-        Assert.Equal(BatchDocumentState.Failed, workflow.Current.Documents[1].State);
+        Assert.Equal(BatchDocumentState.UploadOutcomeUnknown, workflow.Current.Documents[1].State);
         Assert.Equal("Invoice", workflow.Current.Documents[0].Metadata.Title);
         Assert.Equal("Letter", workflow.Current.Documents[1].Metadata.Title);
         Assert.Equal(PaperlessFailure.Server, workflow.Current.Documents[1].Failure);
         Assert.Equal("DOC2", workflow.Current.Documents[1].DiagnosticId);
+        await workflow.UploadAsync(second.Id);
         Assert.Equal(2, processor.UploadCalls);
     }
 

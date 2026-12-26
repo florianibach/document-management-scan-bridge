@@ -106,7 +106,11 @@ namespace PaperlessScanBridge.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("TEXT");
 
+                    b.Property<string>("SnapshotJson").HasColumnType("TEXT");
+
                     b.HasKey("SessionId");
+
+                    b.HasIndex("ProfileId");
 
                     b.ToTable("ScanSessionOwners");
                 });
