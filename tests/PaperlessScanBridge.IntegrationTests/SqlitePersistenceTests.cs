@@ -74,7 +74,7 @@ public sealed class SqlitePersistenceTests
             var options = new DbContextOptionsBuilder<BridgeDbContext>().UseSqlite("Data Source=" + file).Options;
             await using (var context = new BridgeDbContext(options)) await context.Database.MigrateAsync();
             var repository = new SelectedScannerRepository(new TestFactory(options));
-            var first = await repository.SaveAsync(new("one", "Scanner One", "10.0.0.1", 80, "http", "http://10.0.0.1/eSCL"), DateTimeOffset.UtcNow.AddMinutes(-1), default);
+            await repository.SaveAsync(new("one", "Scanner One", "10.0.0.1", 80, "http", "http://10.0.0.1/eSCL"), DateTimeOffset.UtcNow.AddMinutes(-1), default);
             var second = await repository.SaveAsync(new("two", "Scanner Two", "10.0.0.2", 80, "http", "http://10.0.0.2/eSCL"), DateTimeOffset.UtcNow, default);
             Assert.Equal(2, (await repository.ListAsync(default)).Count);
             Assert.Equal("Scanner Two", (await repository.GetByIdAsync(second.Id, default))!.DisplayName);
@@ -84,13 +84,6 @@ public sealed class SqlitePersistenceTests
             Assert.Equal("airscan:e0:two", profile.SaneDeviceId);
             Assert.Equal(["Flatbed", "ADF"], profile.Sources);
             Assert.Equal([200, 300], (await repository.GetByIdAsync(second.Id, default))!.Resolutions);
-            Assert.False(profile.ReadinessEnabled);
-            await repository.SetReadinessAsync(second.Id, true, default);
-            var afterRestart = new SelectedScannerRepository(new TestFactory(options));
-            Assert.True((await afterRestart.GetByIdAsync(second.Id, default))!.ReadinessEnabled);
-            Assert.False((await afterRestart.GetByIdAsync(first.Id, default))!.ReadinessEnabled);
-            await afterRestart.SetReadinessAsync(second.Id, false, default);
-            Assert.False((await repository.GetByIdAsync(second.Id, default))!.ReadinessEnabled);
         }
         finally { if (File.Exists(file)) File.Delete(file); }
     }

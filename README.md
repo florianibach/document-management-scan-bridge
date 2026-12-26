@@ -6,6 +6,16 @@ The guided workflow will support simplex scans and manual duplex scans, put page
 
 The project discovers eSCL/AirScan scanners directly with DNS-SD/mDNS, validates a selected device through its `ScannerCapabilities` endpoint, and then exposes it to the SANE adapter. The selected scanner can capture simplex documents from a touch-friendly screen using the platen or automatic document feeder. Each job is written to its own temporary session directory; later stories add preview, editing, PDF creation, and upload.
 
+## Supported devices
+
+The following device has been tested by a user; compatibility depends on firmware, configuration and network environment. See the device page for tested functionality, limitations and known issues.
+
+| Device | Tested connection | Details |
+| --- | --- | --- |
+| HP Color Laser MFP 178/179 (exact variant not confirmed) | Network eSCL/AirScan via sane-airscan | [Test results and sleep-mode workaround](docs/supported-devices/hp-color-laser-mfp-178-179.md) |
+
+Devices not listed here are **not necessarily unsupported**; they have not been verified by this project. They need a working network eSCL/AirScan scanner endpoint advertised through DNS-SD/mDNS, reachable from the Scan Bridge host, and a source supported by the installed sane-airscan backend. The advertised capabilities must pass Scan Bridge's validation. Actual scanning, feeder and duplex support depend on the device and must be tested; WSD-only and USB-only discovery are not currently supported by the application's setup workflow.
+
 ## Mobile-first application shell
 
 The protected application uses the same four destinations on every viewport: **Scan**, **Documents**, **Settings**, and **Status**. On phones they form a touch-sized bottom navigation; from tablet/desktop widths they use the persistent sidebar. The upper-right account menu always identifies the resolved shared-household or authenticated profile. In anonymous mode it explains that settings are shared; after OpenID Connect sign-in it presents the display name, safe provider image or initials, and the sign-out action without exposing provider boilerplate, identity keys, or tokens. The menu supports keyboard focus, Escape, outside-click, and touch input.

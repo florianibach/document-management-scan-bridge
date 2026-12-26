@@ -1,5 +1,9 @@
 # US-033: Wake a sleeping scanner before scanning
 
+## Status: Won't implement
+
+Closed on 2026-12-26 by user decision, not completed. The experimental eSCL capability probe was removed: on the tested HP it returned successfully but did not prevent the first ADF request from using the flatbed. Inserting paper into the feeder woke the device in the user's test; see the [device workaround](../../supported-devices/hp-color-laser-mfp-178-179.md). A separate, unproven alternative is described in [US-040](../040-optional-flatbed-wake-probe.md). This decision does not establish a general wake mechanism for other devices or guarantee the physical scan path.
+
 ## User story
 
 **As a** user scanning from an automatic document feeder, **I want** Scan Bridge to prepare a sleeping scanner before the scan begins, **so that** the first scan uses my selected ADF source instead of unexpectedly falling back to the flatbed.
@@ -7,10 +11,6 @@
 ## Acceptance criteria
 
 US-039 adds an enable/disable setting and device support investigation. Reconcile the unconditional wake-phase criterion below with that choice before implementation.
-
-Implementation note: the readiness phase is opt-in per saved scanner (default off), as required by US-039; it is not unconditional. When enabled for a uniquely matched saved eSCL device, the existing bounded eSCL ScannerCapabilities validation request runs before each capture, including each manual-duplex pass. This is an advisory request, not a standardized wake command or proof of readiness. Failure continues to the existing mandatory SANE source inspection; an unverifiable source blocks acquisition. No capture is retried. A device response cannot prove the physical source.
-
-Verification remains open: no representative sleep/wake hardware test has been performed for this change, and the reported ADF/flatbed cause is unconfirmed.
 
 - Every simplex and manual-duplex scan request performs a bounded readiness/wake-up phase before starting page acquisition; it does not require a separate user action.
 - The implementation investigates standards-based, backend-supported readiness mechanisms for the supported scanner protocols and records which mechanism is used. It does not assume that Wake-on-LAN, SNMP, a vendor API, or an arbitrary warm-up delay is universally supported.

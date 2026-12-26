@@ -71,17 +71,9 @@ public sealed class SelectedScannerRepository(IDbContextFactory<BridgeDbContext>
         return new(removed, replacementEntity is null ? null : Map(replacementEntity), affectedDefaults.Length);
     }
 
-    public async Task SetReadinessAsync(long scannerId, bool enabled, CancellationToken cancellationToken)
-    {
-        await using var context = await factory.CreateDbContextAsync(cancellationToken);
-        var scanner = await context.SelectedScanners.SingleAsync(value => value.Id == scannerId, cancellationToken);
-        scanner.ReadinessEnabled = enabled;
-        await context.SaveChangesAsync(cancellationToken);
-    }
-
     private static SelectedScanner Map(SelectedScannerEntity value) => new(value.Id, value.DisplayName, value.IpAddress,
         value.Port, value.Protocol, value.EsclUrl, value.ValidatedAt, value.SaneDeviceId,
-        Deserialize<string>(value.SourcesJson), Deserialize<int>(value.ResolutionsJson), value.ReadinessEnabled);
+        Deserialize<string>(value.SourcesJson), Deserialize<int>(value.ResolutionsJson));
 
     private static IReadOnlyList<T> Deserialize<T>(string? json) => json is null ? [] : JsonSerializer.Deserialize<T[]>(json) ?? [];
 }

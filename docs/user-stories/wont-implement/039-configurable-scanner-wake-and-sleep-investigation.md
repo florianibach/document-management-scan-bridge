@@ -1,5 +1,9 @@
 # US-039: Configurable scanner wake-up and sleep investigation
 
+## Status: Won't implement
+
+Closed on 2026-12-26 by user decision, not completed. The branch's optional capability probe and its setting were removed because the tested HP answered the probe yet still used the flatbed for the first requested ADF scan. The user observed that inserting paper woke the device; see the [tested device and workaround](../../supported-devices/hp-color-laser-mfp-178-179.md). A possible separate experiment is tracked in [US-040](../040-optional-flatbed-wake-probe.md). Earlier criteria below remain historical, not claims of completed work; the cause and end-to-end wake-by-insertion scan remain unverified.
+
 ## User story
 
 **As a** user scanning from a device that may enter sleep mode, **I want** to know whether Scan Bridge can wake or prepare my selected scanner and configure that behavior, **so that** my first scan uses the source I selected without unnecessary wake-up attempts.
@@ -11,8 +15,6 @@
 - Scanner and printer models differ: a standardized or backend-supported readiness probe may wake some devices, whereas an explicit wake command may be unsupported, require device-specific configuration, or have side effects. Do not assume Wake-on-LAN, SNMP, an eSCL request, or a particular vendor command is universally supported.
 
 ## Acceptance criteria
-
-Implementation note: the saved-scanner setting defaults to off and issues an optional bounded eSCL ScannerCapabilities request when enabled. eSCL capability querying is already used to validate saved endpoints, but its power-management effect is device-specific and unknown; a successful response is not evidence that the unit woke or selected the ADF. No WoL, SNMP or vendor command is sent. Nonmatching/ambiguous SANE device IDs do not trigger a request. Failure continues to the usual source verification and acquisition path; source verification failure blocks capture. Target HP Color Laser MFP 178/179 firmware, sleep behavior, and physical paper path remain unverified. Hardware matrix and full acceptance remain open.
 
 - Investigate and document which wake/readiness methods can be safely discovered or verified for supported scanner protocols and backends, including the target HP Color Laser MFP 178/179 where available. Record model, firmware, network/backend and method; explicitly distinguish supported, unsupported and unknown capabilities. Do not send undocumented or destructive commands merely to probe support.
 - Provide a clearly labeled, persisted setting to enable or disable wake/readiness handling for the selected scanner, with a documented safe default. Explain unsupported or unknown support, and allow ordinary scanning when wake is disabled or unsupported. Changes must not expose credentials or affect other scanners unexpectedly.

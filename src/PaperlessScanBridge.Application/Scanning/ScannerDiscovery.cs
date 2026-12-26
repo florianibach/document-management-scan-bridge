@@ -8,7 +8,6 @@ public interface IScannerDiscoveryService
     Task<IReadOnlyList<SelectedScanner>> GetSavedAsync(CancellationToken cancellationToken);
     Task<ScannerSelectionResult> ActivateSavedAsync(long scannerId, CancellationToken cancellationToken);
     Task<SelectedScanner> SaveSaneProfileAsync(long scannerId, ScannerDevice device, ScannerCapabilities capabilities, CancellationToken cancellationToken);
-    Task SetReadinessAsync(long scannerId, bool enabled, CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<ForgetScannerResult> ForgetAsync(long scannerId, CancellationToken cancellationToken) =>
         Task.FromResult(new ForgetScannerResult(false, null, "Forgetting scanners is not supported by this implementation."));
 }
@@ -29,7 +28,7 @@ public sealed record ScannerSelectionResult(bool Succeeded, SelectedScanner? Sca
     ScannerEndpointFailure Failure = ScannerEndpointFailure.None);
 public sealed record SelectedScanner(long Id, string DisplayName, string IpAddress, int Port, string Protocol,
     string EsclUrl, DateTimeOffset ValidatedAt, string? SaneDeviceId = null,
-    IReadOnlyList<string>? Sources = null, IReadOnlyList<int>? Resolutions = null, bool ReadinessEnabled = false);
+    IReadOnlyList<string>? Sources = null, IReadOnlyList<int>? Resolutions = null);
 public sealed record ForgetScannerResult(bool Succeeded, SelectedScanner? Scanner, string Message, bool ActiveScanConflict = false);
 
 public interface IScannerEndpointValidator
@@ -60,7 +59,6 @@ public interface ISelectedScannerRepository
     Task<SelectedScanner?> GetByIdAsync(long scannerId, CancellationToken cancellationToken);
     Task<SelectedScanner> SaveAsync(DiscoveredScanner scanner, DateTimeOffset validatedAt, CancellationToken cancellationToken);
     Task<SelectedScanner> SaveSaneProfileAsync(long scannerId, ScannerDevice device, ScannerCapabilities capabilities, CancellationToken cancellationToken);
-    Task SetReadinessAsync(long scannerId, bool enabled, CancellationToken cancellationToken) => throw new NotSupportedException();
     Task<ScannerRemoval?> RemoveAsync(long scannerId, CancellationToken cancellationToken) => Task.FromResult<ScannerRemoval?>(null);
 }
 

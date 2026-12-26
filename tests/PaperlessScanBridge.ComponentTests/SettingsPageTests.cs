@@ -136,33 +136,6 @@ public sealed class SettingsPageTests : BunitContext
     }
 
     [Fact]
-    public async Task ReadinessSettingInScannerDefaultsIsDirtyUntilSavedOrReverted()
-    {
-        var discovery = new SavedScannerDiscoveryStub();
-        Services.AddSingleton<IProfileDefaultsService>(new DefaultsStub(3));
-        Services.AddSingleton<IScannerDiscoveryService>(discovery);
-        Services.AddSingleton<IScanner>(new ScannerStub());
-        Services.AddSingleton<IProfileServiceConfigurationService>(new AnonymousConfigurationStub());
-        Services.AddSingleton<IPaperlessClient>(new PaperlessStub());
-        var page = Render<Settings>();
-        Assert.Empty(page.FindAll("article #scanner-readiness"));
-        Assert.False(page.Find("fieldset #scanner-readiness").HasAttribute("checked"));
-        Assert.True(page.Find("#save-profile").HasAttribute("disabled"));
-        await page.Find("#scanner-readiness").ChangeAsync(new Microsoft.AspNetCore.Components.ChangeEventArgs { Value = true });
-        Assert.False((await discovery.GetSelectedAsync())!.ReadinessEnabled);
-        Assert.Single(page.FindAll("#profile-unsaved-banner"));
-        Assert.False(page.Find("#save-profile").HasAttribute("disabled"));
-        await page.Find("#scanner-readiness").ChangeAsync(new Microsoft.AspNetCore.Components.ChangeEventArgs { Value = false });
-        Assert.Empty(page.FindAll("#profile-unsaved-banner"));
-        Assert.True(page.Find("#save-profile").HasAttribute("disabled"));
-        await page.Find("#scanner-readiness").ChangeAsync(new Microsoft.AspNetCore.Components.ChangeEventArgs { Value = true });
-        await page.Find("#save-profile").ClickAsync(new());
-        Assert.True(page.Find("#scanner-readiness").HasAttribute("checked"));
-        Assert.True((await discovery.GetSelectedAsync())!.ReadinessEnabled);
-        Assert.Empty(page.FindAll("#profile-unsaved-banner"));
-    }
-
-    [Fact]
     public async Task SavedScannerRequiresConfirmationAndReportsActiveScanConflict()
     {
         Services.AddSingleton<IProfileDefaultsService>(new DefaultsStub());
@@ -366,9 +339,9 @@ public sealed class SettingsPageTests : BunitContext
         }
         public Task DeleteAsync(CancellationToken cancellationToken=default)=>Task.CompletedTask;
     }
-    private sealed class DefaultsStub(long? scannerId = null) : IProfileDefaultsService
+    private sealed class DefaultsStub : IProfileDefaultsService
     {
-        private ProfileDefaults Empty => new(scannerId,scannerId is null ? null : "ADF",ScanColorMode.Color,300,null,null,null,[],DateTimeOffset.MinValue);
+        private static ProfileDefaults Empty => new(null,null,ScanColorMode.Color,300,null,null,null,[],DateTimeOffset.MinValue);
         public Task<ProfileDefaults> GetAsync(CancellationToken cancellationToken=default)=>Task.FromResult(Empty);
         public Task<ProfileValidation> ValidateAsync(ProfileDefaults defaults,CancellationToken cancellationToken=default)=>Task.FromResult(new ProfileValidation(true,[],defaults));
         public Task<ProfileValidation> SaveAsync(ProfileDefaults defaults,CancellationToken cancellationToken=default)=>ValidateAsync(defaults,cancellationToken);
@@ -385,8 +358,7 @@ public sealed class SettingsPageTests : BunitContext
     }
     private sealed class SavedScannerDiscoveryStub : IScannerDiscoveryService
     {
-        private SelectedScanner scanner = new(3,"Office scanner","192.0.2.10",443,"https","https://192.0.2.10/eSCL",DateTimeOffset.UtcNow,"airscan:office",["ADF"],[300]);
-        public Task SetReadinessAsync(long scannerId, bool enabled, CancellationToken cancellationToken=default) { Assert.Equal(scanner.Id, scannerId); scanner = scanner with { ReadinessEnabled = enabled }; return Task.CompletedTask; }
+        private readonly SelectedScanner scanner = new(3,"Office scanner","192.0.2.10",443,"https","https://192.0.2.10/eSCL",DateTimeOffset.UtcNow,"airscan:office",["ADF"],[300]);
         public Task<ForgetScannerResult>? Pending { get; set; }
         private bool forgotten;
         public Task<IReadOnlyList<SelectedScanner>> GetSavedAsync(CancellationToken cancellationToken=default)=>Task.FromResult<IReadOnlyList<SelectedScanner>>(forgotten ? [] : [scanner]);

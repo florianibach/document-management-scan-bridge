@@ -78,7 +78,7 @@ public sealed class ManualDuplexWorkflow(
             fronts = [];
             source = cancellation = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
             Current = new(sessionId, ManualDuplexState.ScanningFronts, 0, 0, 0,
-                "Checking the selected scanner and scanning front sides …", DateTimeOffset.UtcNow);
+                "Vorderseiten werden gescannt …", DateTimeOffset.UtcNow);
         }
         Changed?.Invoke();
         _ = CaptureFrontsAsync(sessionId, scanSettings, source);
@@ -115,7 +115,7 @@ public sealed class ManualDuplexWorkflow(
             scanSettings = settings;
             source = cancellation;
             finalBackIsBlank = lastBackIsBlank;
-            Current = Current with { State = ManualDuplexState.ScanningBacks, Message = "Checking the selected scanner and scanning back sides …", UpdatedAt = DateTimeOffset.UtcNow };
+            Current = Current with { State = ManualDuplexState.ScanningBacks, Message = "Scanning back sides …", UpdatedAt = DateTimeOffset.UtcNow };
         }
         Changed?.Invoke();
         _ = CaptureBacksAsync(sessionId, scanSettings, source);
