@@ -142,6 +142,13 @@ if (!app.Environment.IsDevelopment())
 }
 app.UseStatusCodePagesWithReExecute("/not-found", createScopeForStatusCodePages: true);
 app.UseForwardedHeaders();
+// Always revalidate the worker and manifest so a long-lived installation receives updates.
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path == "/scanNotificationServiceWorker.js" || context.Request.Path == "/manifest.webmanifest")
+        context.Response.OnStarting(() => { context.Response.Headers.CacheControl = "no-cache"; return Task.CompletedTask; });
+    await next();
+});
 if (profileOptions.Mode == ProfileMode.OpenIdConnect) { app.UseAuthentication(); app.UseAuthorization(); }
 app.UseAntiforgery();
 
@@ -160,7 +167,17 @@ await using (var scope = app.Services.CreateAsyncScope())
     if (selected is not null) await scope.ServiceProvider.GetRequiredService<ISaneAirscanConfigurationWriter>().WriteAsync(selected, CancellationToken.None);
 }
 
-app.MapStaticAssets();
+var publicPwaAssets = new HashSet<string>(StringComparer.Ordinal)
+{
+    "/manifest.webmanifest", "/pwa.js", "/scanNotificationServiceWorker.js",
+    "/icons/scan-bridge-180.png", "/icons/scan-bridge-192.png", "/icons/scan-bridge-512.png"
+};
+app.MapStaticAssets().Add(endpoint =>
+{
+    // Manifest and worker requests may omit credentials. No application data is public here.
+    if (endpoint is RouteEndpointBuilder route && route.RoutePattern.RawText is { } path && publicPwaAssets.Contains("/" + path.TrimStart('/')))
+        endpoint.Metadata.Add(new Microsoft.AspNetCore.Authorization.AllowAnonymousAttribute());
+});
 var components = app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode();
 if (profileOptions.Mode == ProfileMode.OpenIdConnect) components.RequireAuthorization();
