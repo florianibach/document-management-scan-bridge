@@ -34,6 +34,8 @@
 
 ## Implementation and verification
 
+- 2026-12-26: Status set to done at the user's request following initial testing. This status does not establish that every mobile lock, OIDC, physical scanner, or real Paperless upload scenario below has been tested.
+
 - **Open scans** lists sessions for the current profile, including the shared anonymous profile. Anonymous mode is intended for a trusted single-user deployment without an identity provider; anyone who can reach the app in that mode acts as that user, including on another device. Restrict access at the network or proxy when needed. In OIDC mode other profiles cannot list, open, or act on those sessions.
 - The server owns the capture; a reconnect or page reload reopens the same URL. SQLite stores ownership, capture state, the page edits, document boundaries and upload outcomes; the existing temporary storage contains the scan images and PDFs. Keep both bind mounts across container replacement. Existing in-flight work created by older versions is not imported. This replaces per-circuit ownership in US-010 and the browser part of US-029 for new sessions. Multiple browsers can view the same profile's session; overlapping commands and stale edits are rejected.
 - A long-running simplex scan no longer waits for **Continue** (supersedes the decision behavior in US-026). The elapsed-time notification is opt-in and does not change the SANE process deadline. A completed or failed capture is recorded without the browser. Manual duplex still needs the operator to flip and confirm the stack. A stopped server never replays running captures or uploads. A saved duplex flip prompt can be reopened if its first-pass files still exist; check the physical stack before confirming.

@@ -21,11 +21,11 @@ The stories below form the planned MVP roadmap. Implement them in order unless n
 | [US-015](done/015-guided-scan-and-manual-duplex-states.md) | Guided scan and manual duplex states | Simplex and manual duplex scans use explicit, recoverable UI states |
 | [US-016](done/016-review-pdf-and-paperless-send-flow.md) | Review, PDF, and Paperless send flow | Page review, PDF creation, and upload become one safe handoff flow |
 | [US-017](done/017-settings-status-and-diagnostics-ui.md) | Settings, status, and diagnostics UI | Configuration and troubleshooting move into clear non-scan areas |
-| [US-018](018-first-scan-honors-adf-after-container-start.md) | First scan honors ADF after container start | The first scan uses the selected feeder source reliably |
+| [US-018](done/018-first-scan-honors-adf-after-container-start.md) | First scan honors ADF after container start (done) | The first scan uses the selected feeder source reliably |
 | [US-019](done/019-split-scan-batches-into-documents.md) | Split scan batches into documents (done) | One paper stack can become several separately reviewed and uploaded documents |
 | [US-020](done/020-account-menu-and-profile-context.md) | Account menu and profile context (done) | Anonymous and authenticated identity information has one consistent home |
 | [US-021](done/021-forget-a-saved-scanner.md) | Forget a saved scanner (done) | Retired scanners can be removed safely without blocking rediscovery |
-| [US-022](022-scanner-operation-loading-states.md) | Scanner operation loading states | Slow scanner and API operations provide visible, blocking feedback |
+| [US-022](done/022-scanner-operation-loading-states.md) | Scanner operation loading states (done) | Slow scanner and API operations provide visible, blocking feedback |
 | [US-023](done/023-configurable-application-http-port.md) | Configurable application HTTP port (done) | Host-network deployments can choose the application's listening port |
 | [US-024](024-multiple-parallel-login-providers.md) | Multiple parallel login providers | Household members can choose among configured identity providers |
 | [US-025](done/025-paperless-processing-hint-after-upload.md) | Paperless processing hint after upload (done) | Accepted uploads clearly explain that Paperless processing may continue |
@@ -41,7 +41,7 @@ The stories below form the planned MVP roadmap. Implement them in order unless n
 | [US-035](035-publish-multi-architecture-docker-hub-images.md) | Publish multi-architecture Docker Hub images | Versioned images are published safely for Raspberry Pi and AMD64 deployments |
 | [US-036](done/036-profile-unsaved-changes-and-local-save-feedback.md) | Profile unsaved changes and local save feedback (done) | Profile edits remain visible and every save action reports its result in place |
 | [US-037](037-installable-progressive-web-app.md) | Installable Progressive Web App | Scan Bridge launches from a home screen or desktop without changing the online workflow |
-| [US-038](038-scan-session-interruptions-and-timeout.md) | Scan session interruptions and timeout decisions | Investigate lost scan context, cross-device access, and unclear timeout behavior |
+| [US-038](done/038-scan-session-interruptions-and-timeout.md) | Scan session interruptions and timeout decisions (done) | Recover open scan context across interruptions and devices |
 | [US-039](039-configurable-scanner-wake-and-sleep-investigation.md) | Configurable scanner wake-up and sleep investigation | Investigate sleep-related ADF behavior and allow wake handling to be configured |
 
 Every story is subject to the shared [Definition of Done](../definition-of-done.md). Explicitly deferred items are not implied by an acceptance criterion.

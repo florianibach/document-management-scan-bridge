@@ -6,7 +6,7 @@
 
 ## Problem description
 
-- The user reports that a scan can still appear to use the flatbed instead of the selected automatic document feeder (ADF) when the printer/scanner is sleeping or after the container restarts. A previous ADF test succeeded after a container restart; the reported recurrence and its precise conditions have not yet been independently reproduced. The actual acquisition source and cause are not confirmed.
+- The user initially reported an apparent flatbed scan when the printer/scanner was sleeping or after the container restarted. After a further restart and test, the user reports that the restart fix appears to work and suspects the remaining issue is limited to scanner sleep. The actual acquisition source and cause have not been independently confirmed.
 - US-018 addresses source selection on the first scan after container startup. US-033 separately proposes readiness and wake handling before scans, but currently does not offer a user-configurable choice. A wake attempt is not evidence that the ADF will be honored.
 - Scanner and printer models differ: a standardized or backend-supported readiness probe may wake some devices, whereas an explicit wake command may be unsupported, require device-specific configuration, or have side effects. Do not assume Wake-on-LAN, SNMP, an eSCL request, or a particular vendor command is universally supported.
 
@@ -27,6 +27,6 @@
 
 ## Dependencies and related stories
 
-- US-018: first scan after container restart must honor the selected source; target-hardware acceptance remains open.
+- US-018: first scan after container restart must honor the selected source; marked done at the user's request, with detailed target-hardware evidence still incomplete.
 - US-033: scanner readiness/wake behavior; coordinate implementation to avoid duplicate wake phases. US-039 adds the configurable choice and investigation; reconcile US-033's unconditional wording before implementing.
 - US-003 and US-004: simplex and manual-duplex capture.
