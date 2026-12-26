@@ -36,7 +36,27 @@ else if (Sessions is not null)
  <section class="card mt-3 mb-3"><div class="card-body">
   <h2 class="h5">Open scans</h2>
   @if (openScans.Count == 0) { <p class="mb-0">No open scans in this profile.</p> }
-  else { <ul>@foreach (var entry in openScans) { <li><a href="@($"/scan/{entry.Id:D}")" data-enhance-nav="false">@entry.CreatedAt.ToLocalTime().ToString("g") · @entry.Status</a></li> }</ul> }
+  else
+  {
+   <div class="row g-3 mb-3">
+   @foreach (var entry in openScans)
+   {
+    <div class="col-12 col-md-6"><article class="card h-100 border shadow-sm"><div class="card-body d-flex flex-column">
+     <h3 class="h6 mb-1">Scan · @entry.CreatedAt.ToLocalTime().ToString("g")</h3>
+     <p class="text-body-secondary mb-3" role="status">@entry.Status</p>
+     @if (discardCandidate == entry.Id)
+     {
+      <div class="alert alert-warning" role="alert">Discard this session? It will disappear from Open scans. Files remain on the server. Documents already sent to Paperless are not removed.</div>
+      <div class="d-flex gap-2 mt-auto"><button class="btn btn-danger flex-fill" @onclick="() => DiscardAsync(entry.Id)">Confirm discard</button><button class="btn btn-outline-secondary" @onclick="() => discardCandidate = null">Cancel</button></div>
+     }
+     else
+     {
+      <div class="d-flex gap-2 mt-auto"><a class="btn btn-primary flex-fill" href="@($"/scan/{entry.Id:D}")" data-enhance-nav="false">Continue scan</a><button class="btn btn-outline-danger" @onclick="() => discardCandidate = entry.Id" aria-label="@($"Discard scan from {entry.CreatedAt.ToLocalTime():g}")">Discard</button></div>
+     }
+    </div></article></div>
+   }
+   </div>
+  }
   <button class="btn btn-outline-secondary" @onclick="RefreshOpenScans">Refresh open scans</button>
  </div></section>
 }
@@ -367,6 +387,7 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
     private IReadOnlyList<OpenScan> openScans = [];
     private long renderedRevision;
     private string? commandMessage;
+    private Guid? discardCandidate;
     private ISimplexScanWorkflow ScanWorkflow => session?.Simplex ?? CircuitScanWorkflow;
     private IManualDuplexWorkflow DuplexWorkflow => session?.Duplex ?? CircuitDuplexWorkflow;
     private IPageEditingSession PageEditor => session?.Editor ?? CircuitPageEditor;
@@ -474,6 +495,17 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
         if (session is not null) await NotifyCurrentStateAsync();
     }
     private void RefreshOpenScans() { if (sessionProfile is { } profile) openScans = Sessions!.List(profile); }
+    private async Task DiscardAsync(Guid id)
+    {
+        commandMessage = null;
+        try
+        {
+            if (sessionProfile is null || !await Sessions!.DiscardAsync(sessionProfile, id))
+                commandMessage = "The scan cannot be discarded while a scan, upload, or another action is active. Cancel the scan or wait for the action to finish.";
+        }
+        catch (Exception exception) { Logger.LogWarning(exception, "Scan could not be discarded"); commandMessage = "The scan could not be discarded. Please try again."; }
+        finally { discardCandidate = null; RefreshOpenScans(); }
+    }
     private void OnSavedSessionChanged() => _ = InvokeAsync(async () =>
     {
         if (session is null) return;

@@ -9,9 +9,9 @@ using PaperlessScanBridge.Infrastructure.Persistence;
 namespace PaperlessScanBridge.Web;
 
 public sealed record SavedScan(SimplexScanSettings Settings, bool IsDuplex, ScanJobSnapshot? Scan = null,
-    ManualDuplexSnapshot? Duplex = null, PageEditingSnapshot? Pages = null, ScanBatchSnapshot? Batch = null)
+    ManualDuplexSnapshot? Duplex = null, PageEditingSnapshot? Pages = null, ScanBatchSnapshot? Batch = null, bool Discarded = false)
 {
-    public bool Finished => Batch is { Documents.Count: > 0 } batch && batch.CompletedCount == batch.Documents.Count;
+    public bool Finished => Discarded || Batch is { Documents.Count: > 0 } batch && batch.CompletedCount == batch.Documents.Count;
     public string Status => Batch?.Documents.Any(d => d.State == BatchDocumentState.UploadOutcomeUnknown) == true
         ? "Upload outcome unknown"
         : Batch?.Documents.Any(d => d.State == BatchDocumentState.Uploading) == true ? "Uploading"
@@ -61,7 +61,7 @@ public sealed class ScanSessions(IDbContextFactory<BridgeDbContext> database, IS
                 throw new InvalidOperationException("This scanner already has an open capture. Return to that scan first.");
             using var db = database.CreateDbContext();
             if (db.ScanSessionOwners.AsNoTracking().Where(r => r.SnapshotJson != null).AsEnumerable().Select(Read).Any(s =>
-                s.Settings.DeviceId == settings.DeviceId && s.Duplex?.State is ManualDuplexState.AwaitingFlipConfirmation or ManualDuplexState.PageCountMismatch))
+                !s.Discarded && s.Settings.DeviceId == settings.DeviceId && s.Duplex?.State is ManualDuplexState.AwaitingFlipConfirmation or ManualDuplexState.PageCountMismatch))
                 throw new InvalidOperationException("This scanner has a duplex scan waiting for the stack to be flipped.");
             db.ScanSessionOwners.Add(new() { SessionId = id, ProfileId = profile.Id,
                 CreatedAt = DateTimeOffset.UtcNow, SnapshotJson = JsonSerializer.Serialize(saved) });
@@ -71,6 +71,12 @@ public sealed class ScanSessions(IDbContextFactory<BridgeDbContext> database, IS
             session.StartAsync(lifetime.ApplicationStopping).GetAwaiter().GetResult();
         }
         return Task.FromResult(id);
+    }
+
+    public async Task<bool> DiscardAsync(UserProfile profile, Guid id)
+    {
+        var session = Open(profile, id);
+        return session is not null && await session.DiscardAsync();
     }
 
     public void RecoverInterruptedJobs()
@@ -200,7 +206,7 @@ public sealed class ScanSession : IScanBatchStore, IDisposable
         await commands.WaitAsync();
         try
         {
-            if (Editor.Current is not null ||
+            if (saved.Discarded || Editor.Current is not null ||
                 (saved.Scan?.State != ScanJobState.Completed && saved.Duplex?.State != ManualDuplexState.Completed)) return;
             await Editor.LoadAsync(Id, saved.IsDuplex);
             await Batch.LoadAsync(Editor.Current!, Owner);
@@ -213,8 +219,26 @@ public sealed class ScanSession : IScanBatchStore, IDisposable
         if (!await commands.WaitAsync(0)) return false;
         try
         {
-            if (Revision != expectedRevision) return false;
+            if (saved.Discarded || Revision != expectedRevision) return false;
             await command();
+            return true;
+        }
+        finally { commands.Release(); }
+    }
+
+    internal async Task<bool> DiscardAsync()
+    {
+        if (!await commands.WaitAsync(0)) return false;
+        try
+        {
+            lock (journal)
+            {
+                if (saved.Discarded || Simplex.Current?.IsActive == true || Duplex.Current?.IsActive == true ||
+                    saved.Batch?.Documents.Any(d => d.State is BatchDocumentState.Uploading or BatchDocumentState.CreatingPdf) == true)
+                    return false;
+                Save(saved with { Discarded = true });
+            }
+            Notify();
             return true;
         }
         finally { commands.Release(); }

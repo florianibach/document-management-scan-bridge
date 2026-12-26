@@ -15,6 +15,28 @@ namespace PaperlessScanBridge.IntegrationTests;
 public sealed class ScanSessionRecoveryTests
 {
     [Fact]
+    public async Task DiscardIsProfileScopedBlocksActiveWorkAndSurvivesRestart()
+    {
+        using var fixture = new Fixture();
+        using var server = fixture.NewServer();
+        var id = await server.StartAsync(fixture.Owner, Fixture.Settings, false);
+        Assert.False(await server.DiscardAsync(fixture.Other, id));
+        Assert.False(await server.DiscardAsync(fixture.Owner, id));
+        fixture.Scanner.Release.TrySetResult();
+        await WaitUntilAsync(() => server.List(fixture.Owner).Single().Status.Contains("Scan abgeschlossen"));
+        var open = server.Open(fixture.Owner, id)!;
+        await open.EnsureReviewAsync();
+        var revision = open.Revision;
+        Assert.True(await server.DiscardAsync(fixture.Owner, id));
+        Assert.Empty(server.List(fixture.Owner));
+        Assert.Null(server.Open(fixture.Owner, id));
+        Assert.False(await open.ExecuteAsync(revision, () => throw new Exception("Discarded scan executed")));
+        using var restarted = fixture.NewServer();
+        restarted.RecoverInterruptedJobs();
+        Assert.Empty(restarted.List(fixture.Owner));
+        Assert.Null(restarted.Open(fixture.Owner, id));
+    }
+    [Fact]
     public async Task ScanFinishesWithoutAnOpenBrowserAndRetainsEditsAcrossServerRestart()
     {
         using var fixture = new Fixture();
