@@ -42,5 +42,6 @@ The stories below form the planned MVP roadmap. Implement them in order unless n
 | [US-036](done/036-profile-unsaved-changes-and-local-save-feedback.md) | Profile unsaved changes and local save feedback (done) | Profile edits remain visible and every save action reports its result in place |
 | [US-037](037-installable-progressive-web-app.md) | Installable Progressive Web App | Scan Bridge launches from a home screen or desktop without changing the online workflow |
 | [US-038](038-scan-session-interruptions-and-timeout.md) | Scan session interruptions and timeout decisions | Investigate lost scan context, cross-device access, and unclear timeout behavior |
+| [US-039](039-configurable-scanner-wake-and-sleep-investigation.md) | Configurable scanner wake-up and sleep investigation | Investigate sleep-related ADF behavior and allow wake handling to be configured |
 
 Every story is subject to the shared [Definition of Done](../definition-of-done.md). Explicitly deferred items are not implied by an acceptance criterion.

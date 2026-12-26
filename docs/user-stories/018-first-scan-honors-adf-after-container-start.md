@@ -25,6 +25,8 @@
 
 ## Verification
 
+- 2026-12-26: The user reports that flatbed capture may still occur when the device is asleep or after a container restart. This recurrence and the physical source have not yet been independently verified. Investigate with US-039; the earlier successful target-device test does not establish the behavior for all restarts or sleep states.
+
 - `HomePageTests` exercises a freshly rendered page with persisted defaults, without a source change event. It checks the exact saved ADF source in both scan modes and an explicitly saved flatbed for simplex. A separate refresh test removes the ADF from the capabilities and verifies that capture stays blocked until a replacement is explicitly chosen.
 - `SaneSimplexScannerAdapterTests` and `SaneSimplexScannerAdapterIntegrationTests` verify that stale ADF sources prevent capture and that the first process invocation for capture receives the exact ADF value, including spaces, even when the reported backend default is the flatbed. Manual duplex uses the same adapter for both passes.
 - Target-hardware acceptance is pending. Restart the container with a configured scanner and loaded feeder; record the scanner model/firmware, displayed source before any interaction, mode, backend source argument, and where paper was acquired. Repeat from a cold start for simplex and manual duplex, and verify an intentionally unavailable ADF source never triggers a flatbed capture. Do not retain scan contents or private device identifiers in the verification record.

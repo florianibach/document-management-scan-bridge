@@ -6,6 +6,8 @@
 
 ## Acceptance criteria
 
+US-039 adds an enable/disable setting and device support investigation. Reconcile the unconditional wake-phase criterion below with that choice before implementation.
+
 - Every simplex and manual-duplex scan request performs a bounded readiness/wake-up phase before starting page acquisition; it does not require a separate user action.
 - The implementation investigates standards-based, backend-supported readiness mechanisms for the supported scanner protocols and records which mechanism is used. It does not assume that Wake-on-LAN, SNMP, a vendor API, or an arbitrary warm-up delay is universally supported.
 - Readiness handling is capability-aware and works across supported scanners: an unsupported wake-up mechanism does not make an otherwise usable scanner incompatible.
