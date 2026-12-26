@@ -95,7 +95,7 @@ public sealed class SimplexScanWorkflow(
         try
         {
             Directory.CreateDirectory(sessionDirectory);
-            Update(sessionId, ScanJobState.Running, 0, "Scanner erfasst Seiten …");
+            Update(sessionId, ScanJobState.Running, 0, "Checking the selected scanner and acquiring pages …");
             logger.LogInformation("Simplex scan session {SessionId} started", sessionId);
             var captureTask = adapter.CaptureAsync(sessionDirectory, settings, cancellation.Token);
             ScanCaptureResult capture;

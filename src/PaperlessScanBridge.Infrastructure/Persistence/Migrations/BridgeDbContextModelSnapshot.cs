@@ -131,6 +131,7 @@ namespace PaperlessScanBridge.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("PaperlessScanBridge.Infrastructure.Persistence.SelectedScannerEntity", b =>
                 {
+                    b.Property<bool>("ReadinessEnabled").HasColumnType("INTEGER");
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");

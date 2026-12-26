@@ -48,6 +48,7 @@ public sealed class SelectedScannerEntity
     public string? SaneDeviceId { get; set; }
     public string? SourcesJson { get; set; }
     public string? ResolutionsJson { get; set; }
+    public bool ReadinessEnabled { get; set; }
 }
 
 public sealed class SchemaMarker

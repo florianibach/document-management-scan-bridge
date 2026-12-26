@@ -89,6 +89,8 @@
           </button>
           <button class="btn btn-outline-secondary" disabled="@(forgettingId is not null)" @onclick="() => confirmForgetId = null">Keep scanner</button>
          </div>
+         <div class="form-check mt-3"><input class="form-check-input" type="checkbox" id="readiness-@scanner.Id" checked="@scanner.ReadinessEnabled" disabled="@readinessSaving" @onchange="e => SetReadinessAsync(scanner.Id, e.Value is true)" /><label class="form-check-label" for="readiness-@scanner.Id">Probe scanner readiness before each scan</label></div>
+         <div class="form-text">Off by default. An eSCL capability request may wake some devices; support is unknown and a response does not prove wake-up or the physical paper path. Scanning continues if the probe fails, but the selected source must still be verified.</div>
         }
        </article>
       }
@@ -121,6 +123,15 @@
  private int? correspondentId, documentTypeId; private readonly HashSet<int> tagIds = []; private IReadOnlyList<string> errors = []; private IReadOnlyList<SelectedScanner> scanners = []; private PaperlessMetadata? metadata;
  private ProfileDefaultsSnapshot? savedDefaults; private ServiceSnapshot? savedService; private ActionFeedback saveStatus = ActionFeedback.None, removeStatus = ActionFeedback.None, resetStatus = ActionFeedback.None, metadataStatus = ActionFeedback.None, forgetFeedback = ActionFeedback.None;
  private bool scannerSetupBusy;
+ private bool readinessSaving;
+ private async Task SetReadinessAsync(long id, bool enabled)
+ {
+  if (readinessSaving) return;
+  readinessSaving = true;
+  try { await Discovery.SetReadinessAsync(id, enabled, default); scanners = await Discovery.GetSavedAsync(default); forgetFeedback = ActionFeedback.Success("Scanner readiness setting saved."); }
+  catch (Exception ex) { Logger.LogWarning("Scanner readiness setting failed ({FailureType})", ex.GetType().Name); forgetFeedback = ActionFeedback.Error("Could not save scanner readiness. Try again."); }
+  finally { readinessSaving = false; }
+ }
  private string? scannerListError;
  private bool ScannerSelectionBusy => scannerSetupBusy || forgettingId is not null;
  private void ScannerSetupBusyChanged(bool busy) => scannerSetupBusy = busy;

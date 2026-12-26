@@ -96,6 +96,7 @@ public sealed class ScannerDiscoveryService(
     public Task<SelectedScanner?> GetSelectedAsync(CancellationToken cancellationToken) => repository.GetAsync(cancellationToken);
 
     public Task<IReadOnlyList<SelectedScanner>> GetSavedAsync(CancellationToken cancellationToken) => repository.ListAsync(cancellationToken);
+    public Task SetReadinessAsync(long scannerId, bool enabled, CancellationToken cancellationToken) => repository.SetReadinessAsync(scannerId, enabled, cancellationToken);
 
     public async Task<ScannerSelectionResult> ActivateSavedAsync(long scannerId, CancellationToken cancellationToken)
     {

@@ -8,6 +8,10 @@
 
 US-039 adds an enable/disable setting and device support investigation. Reconcile the unconditional wake-phase criterion below with that choice before implementation.
 
+Implementation note: the readiness phase is opt-in per saved scanner (default off), as required by US-039; it is not unconditional. When enabled for a uniquely matched saved eSCL device, the existing bounded eSCL ScannerCapabilities validation request runs before each capture, including each manual-duplex pass. This is an advisory request, not a standardized wake command or proof of readiness. Failure continues to the existing mandatory SANE source inspection; an unverifiable source blocks acquisition. No capture is retried. A device response cannot prove the physical source.
+
+Verification remains open: no representative sleep/wake hardware test has been performed for this change, and the reported ADF/flatbed cause is unconfirmed.
+
 - Every simplex and manual-duplex scan request performs a bounded readiness/wake-up phase before starting page acquisition; it does not require a separate user action.
 - The implementation investigates standards-based, backend-supported readiness mechanisms for the supported scanner protocols and records which mechanism is used. It does not assume that Wake-on-LAN, SNMP, a vendor API, or an arbitrary warm-up delay is universally supported.
 - Readiness handling is capability-aware and works across supported scanners: an unsupported wake-up mechanism does not make an otherwise usable scanner incompatible.
