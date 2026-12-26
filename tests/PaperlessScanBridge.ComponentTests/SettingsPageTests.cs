@@ -136,6 +136,25 @@ public sealed class SettingsPageTests : BunitContext
     }
 
     [Fact]
+    public async Task ReadinessSettingIsVisibleAndSavedWithoutOpeningForgetConfirmation()
+    {
+        var discovery = new SavedScannerDiscoveryStub();
+        Services.AddSingleton<IProfileDefaultsService>(new DefaultsStub());
+        Services.AddSingleton<IScannerDiscoveryService>(discovery);
+        Services.AddSingleton<IScanner>(new ScannerStub());
+        Services.AddSingleton<IProfileServiceConfigurationService>(new AnonymousConfigurationStub());
+        Services.AddSingleton<IPaperlessClient>(new PaperlessStub());
+        var page = Render<Settings>();
+        Assert.DoesNotContain(page.FindAll("button"), button => button.TextContent.Contains("Confirm forget"));
+        Assert.False(page.Find("#readiness-3").HasAttribute("checked"));
+        await page.Find("#readiness-3").ChangeAsync(new Microsoft.AspNetCore.Components.ChangeEventArgs { Value = true });
+        Assert.True(page.Find("#readiness-3").HasAttribute("checked"));
+        Assert.True((await discovery.GetSelectedAsync())!.ReadinessEnabled);
+        await page.Find("#readiness-3").ChangeAsync(new Microsoft.AspNetCore.Components.ChangeEventArgs { Value = false });
+        Assert.False((await discovery.GetSelectedAsync())!.ReadinessEnabled);
+    }
+
+    [Fact]
     public async Task SavedScannerRequiresConfirmationAndReportsActiveScanConflict()
     {
         Services.AddSingleton<IProfileDefaultsService>(new DefaultsStub());
@@ -358,7 +377,8 @@ public sealed class SettingsPageTests : BunitContext
     }
     private sealed class SavedScannerDiscoveryStub : IScannerDiscoveryService
     {
-        private readonly SelectedScanner scanner = new(3,"Office scanner","192.0.2.10",443,"https","https://192.0.2.10/eSCL",DateTimeOffset.UtcNow,"airscan:office",["ADF"],[300]);
+        private SelectedScanner scanner = new(3,"Office scanner","192.0.2.10",443,"https","https://192.0.2.10/eSCL",DateTimeOffset.UtcNow,"airscan:office",["ADF"],[300]);
+        public Task SetReadinessAsync(long scannerId, bool enabled, CancellationToken cancellationToken=default) { Assert.Equal(scanner.Id, scannerId); scanner = scanner with { ReadinessEnabled = enabled }; return Task.CompletedTask; }
         public Task<ForgetScannerResult>? Pending { get; set; }
         private bool forgotten;
         public Task<IReadOnlyList<SelectedScanner>> GetSavedAsync(CancellationToken cancellationToken=default)=>Task.FromResult<IReadOnlyList<SelectedScanner>>(forgotten ? [] : [scanner]);

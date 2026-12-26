@@ -79,7 +79,9 @@
          <div><strong>@scanner.DisplayName</strong><div class="text-body-secondary">@scanner.IpAddress · @scanner.Protocol.ToUpperInvariant()</div></div>
          <button class="btn btn-outline-danger" disabled="@(forgettingId is not null)" @onclick="() => confirmForgetId = scanner.Id">Forget scanner</button>
         </div>
-        @if (confirmForgetId == scanner.Id)
+         <div class="form-check mt-3"><input class="form-check-input" type="checkbox" id="readiness-@scanner.Id" checked="@scanner.ReadinessEnabled" disabled="@readinessSaving" @onchange="e => SetReadinessAsync(scanner.Id, e.Value is true)" /><label class="form-check-label" for="readiness-@scanner.Id">Probe scanner readiness before each scan</label></div>
+         <div class="form-text">Off by default. An eSCL capability request may wake some devices; support is unknown and a response does not prove wake-up or the physical paper path. Scanning continues if the probe fails, but the selected source must still be verified.</div>
+         @if (confirmForgetId == scanner.Id)
         {
          <div class="alert alert-warning mt-3 mb-0" role="alert">
           <p><strong>Forget @scanner.DisplayName?</strong></p>
@@ -89,8 +91,6 @@
           </button>
           <button class="btn btn-outline-secondary" disabled="@(forgettingId is not null)" @onclick="() => confirmForgetId = null">Keep scanner</button>
          </div>
-         <div class="form-check mt-3"><input class="form-check-input" type="checkbox" id="readiness-@scanner.Id" checked="@scanner.ReadinessEnabled" disabled="@readinessSaving" @onchange="e => SetReadinessAsync(scanner.Id, e.Value is true)" /><label class="form-check-label" for="readiness-@scanner.Id">Probe scanner readiness before each scan</label></div>
-         <div class="form-text">Off by default. An eSCL capability request may wake some devices; support is unknown and a response does not prove wake-up or the physical paper path. Scanning continues if the probe fails, but the selected source must still be verified.</div>
         }
        </article>
       }
