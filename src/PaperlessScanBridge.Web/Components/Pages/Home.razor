@@ -31,13 +31,10 @@
  <a href="/" data-enhance-nav="false">Back to open scans and preparation</a>
  @if (session is null && sessionProfile is not null) { <div class="alert alert-info mt-2" role="status">This scan is no longer open or is not available in this profile.</div> }
 }
-else if (Sessions is not null)
+else if (Sessions is not null && openScans.Count > 0)
 {
  <section class="card mt-3 mb-3"><div class="card-body">
   <h2 class="h5">Open scans</h2>
-  @if (openScans.Count == 0) { <p class="mb-0">No open scans in this profile.</p> }
-  else
-  {
    <div class="row g-3 mb-3">
    @foreach (var entry in openScans)
    {
@@ -56,7 +53,6 @@ else if (Sessions is not null)
     </div></article></div>
    }
    </div>
-  }
   <button class="btn btn-outline-secondary" @onclick="RefreshOpenScans">Refresh open scans</button>
  </div></section>
 }
