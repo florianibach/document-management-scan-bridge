@@ -1,5 +1,9 @@
 # US-033: Wake a sleeping scanner before scanning
 
+## Status: Won't implement
+
+Closed on 2026-12-26 by user decision, not completed. The experimental eSCL capability probe was removed: on the tested HP it returned successfully but did not prevent the first ADF request from using the flatbed. Inserting paper into the feeder woke the device in the user's test; see the [device workaround](../../supported-devices/hp-color-laser-mfp-178-179.md). A separate, unproven alternative is described in [US-040](../040-optional-flatbed-wake-probe.md). This decision does not establish a general wake mechanism for other devices or guarantee the physical scan path.
+
 ## User story
 
 **As a** user scanning from an automatic document feeder, **I want** Scan Bridge to prepare a sleeping scanner before the scan begins, **so that** the first scan uses my selected ADF source instead of unexpectedly falling back to the flatbed.

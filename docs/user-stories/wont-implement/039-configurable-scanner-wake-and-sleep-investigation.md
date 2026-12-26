@@ -1,5 +1,9 @@
 # US-039: Configurable scanner wake-up and sleep investigation
 
+## Status: Won't implement
+
+Closed on 2026-12-26 by user decision, not completed. The branch's optional capability probe and its setting were removed because the tested HP answered the probe yet still used the flatbed for the first requested ADF scan. The user observed that inserting paper woke the device; see the [tested device and workaround](../../supported-devices/hp-color-laser-mfp-178-179.md). A possible separate experiment is tracked in [US-040](../040-optional-flatbed-wake-probe.md). Earlier criteria below remain historical, not claims of completed work; the cause and end-to-end wake-by-insertion scan remain unverified.
+
 ## User story
 
 **As a** user scanning from a device that may enter sleep mode, **I want** to know whether Scan Bridge can wake or prepare my selected scanner and configure that behavior, **so that** my first scan uses the source I selected without unnecessary wake-up attempts.
