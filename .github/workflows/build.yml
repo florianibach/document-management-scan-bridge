@@ -19,6 +19,7 @@ jobs:
         run: |
           bash scripts/test-release-version.sh
           python3 scripts/test-published-image-verification.py
+          python3 scripts/test-dockerhub-release-state.py
           python3 scripts/test-release-workflows.py
       - name: Verify PWA manifest and service worker
         run: node --test tests/pwa-worker.test.cjs
