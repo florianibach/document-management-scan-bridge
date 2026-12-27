@@ -129,56 +129,10 @@ jobs:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
-      - name: Check Docker Hub for existing immutable tags
-        id: state
-        if: steps.version.outputs.already_released != 'true'
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-          COMMIT_TAG: ${{ steps.version.outputs.commit_tag }}
-        run: |
-          set -euo pipefail
-          temporary_directory=$(mktemp -d)
-          trap 'rm -rf "$temporary_directory"' EXIT
-
-          version_present=false
-          if docker buildx imagetools inspect "$DOCKERHUB_IMAGE:$VERSION" >/dev/null 2>"$temporary_directory/error"; then
-            version_present=true
-          elif ! grep -qiE 'not found|manifest unknown|name unknown' "$temporary_directory/error"; then
-            cat "$temporary_directory/error" >&2
-            exit 1
-          fi
-
-          commit_present=false
-          if docker buildx imagetools inspect "$DOCKERHUB_IMAGE:$COMMIT_TAG" >/dev/null 2>"$temporary_directory/error"; then
-            commit_present=true
-          elif ! grep -qiE 'not found|manifest unknown|name unknown' "$temporary_directory/error"; then
-            cat "$temporary_directory/error" >&2
-            exit 1
-          fi
-
-          if [ "$version_present" = false ] && [ "$commit_present" = false ]; then
-            echo "needs_build=true" >> "$GITHUB_OUTPUT"
-            echo "No existing immutable tags for $VERSION and $COMMIT_TAG; building a new publication."
-          elif [ "$version_present" = true ] && [ "$commit_present" = true ]; then
-            docker buildx imagetools inspect --raw "$DOCKERHUB_IMAGE:$VERSION" > "$temporary_directory/version.json"
-            docker buildx imagetools inspect --raw "$DOCKERHUB_IMAGE:$COMMIT_TAG" > "$temporary_directory/commit.json"
-            version_digest=$(sha256sum "$temporary_directory/version.json" | cut -d' ' -f1)
-            commit_digest=$(sha256sum "$temporary_directory/commit.json" | cut -d' ' -f1)
-            if [ "$version_digest" != "$commit_digest" ]; then
-              echo "::error::Existing Docker Hub tags $VERSION and $COMMIT_TAG reference different manifests. Refusing to overwrite immutable tags; investigate and recover manually." >&2
-              exit 1
-            fi
-            echo "needs_build=false" >> "$GITHUB_OUTPUT"
-            echo "Found an already pushed image for $VERSION and $COMMIT_TAG; skipping the rebuild for recovery."
-          else
-            echo "::error::Partial Docker Hub release state: $VERSION present=$version_present, $COMMIT_TAG present=$commit_present. Refusing to overwrite or improvise; inspect the tags and follow the recovery steps in README.md." >&2
-            exit 1
-          fi
-
       # org.opencontainers.image.licenses is not set because the repository has no license file.
       - name: Docker metadata
         id: meta
-        if: steps.version.outputs.already_released != 'true' && steps.state.outputs.needs_build == 'true'
+        if: steps.version.outputs.already_released != 'true'
         uses: docker/metadata-action@v5
         with:
           images: ${{ env.DOCKERHUB_IMAGE }}
@@ -192,7 +146,7 @@ jobs:
             org.opencontainers.image.version=${{ steps.version.outputs.version }}
 
       - name: Build and push multi-architecture image
-        if: steps.version.outputs.already_released != 'true' && steps.state.outputs.needs_build == 'true'
+        if: steps.version.outputs.already_released != 'true'
         uses: docker/build-push-action@v6
         with:
           context: .
@@ -204,14 +158,6 @@ jobs:
             GIT_COMMIT=${{ github.sha }}
           provenance: mode=max
           sbom: true
-
-      - name: Repair mutable latest tag for recovered publication
-        if: steps.version.outputs.already_released != 'true' && steps.state.outputs.needs_build == 'false'
-        env:
-          VERSION: ${{ steps.version.outputs.version }}
-        run: |
-          set -euo pipefail
-          docker buildx imagetools create -t "$DOCKERHUB_IMAGE:latest" "$DOCKERHUB_IMAGE:$VERSION"
 
       - name: Verify published manifest, tags, and platforms
         if: steps.version.outputs.already_released != 'true'

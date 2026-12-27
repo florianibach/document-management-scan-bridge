@@ -103,7 +103,7 @@ Do not commit `.env`, API tokens, client secrets, private scanner IDs, or privat
 
 | Compose variable | Container key | Default | Meaning |
 | --- | --- | --- | --- |
-| `SCAN_BRIDGE_IMAGE` | Compose image reference | `paperless-scan-bridge:local` | Image tag used for a local build or a pulled release. Set to an immutable Docker Hub tag such as `<user>/<image>:v0.1.0` for pinned deployments; not secret. |
+| `SCAN_BRIDGE_IMAGE` | Compose image reference | `paperless-scan-bridge:local` | Image tag used for a local build or a pulled release. Set to a pinned Docker Hub version tag such as `<user>/<image>:v0.1.0` for deployments; not secret. |
 | `GIT_COMMIT` | `Build__Commit` image build argument and label | `unknown` | Shows the running source revision in the UI and OCI metadata. |
 | `APPLICATION_HTTP_PORT` | `ASPNETCORE_HTTP_PORTS` (set by the entrypoint) | `8080` | HTTP port listened on directly through Linux host networking. Integer from `1` to `65535`; not secret. |
 | `PAPERLESS_URL` | `Paperless__BaseUrl` | `http://paperless:8000` | Absolute `http://` or `https://` Paperless-ngx base URL used by connection checks, metadata loading, and uploads. HTTPS is recommended; HTTP is unencrypted. Credentials in the URL are rejected. |
@@ -383,23 +383,21 @@ Create the Docker Hub repository `${DOCKERHUB_USERNAME}/${DOCKERHUB_IMAGENAME}` 
 - Pull requests validate release tooling, generate dry-run metadata and tags, and build `linux/amd64`, `linux/arm64`, and `linux/arm/v7` without authenticating to Docker Hub or pushing. The validation job has read-only permissions and never references the Docker Hub secrets.
 - The publish platforms are `linux/amd64`, `linux/arm64`, and `linux/arm/v7`. The base images `mcr.microsoft.com/dotnet/sdk:10.0.405-noble` and `mcr.microsoft.com/dotnet/aspnet:10.0.16-noble` publish all three architectures, Ubuntu Noble provides `sane-utils` and `sane-airscan` for amd64, arm64, and armhf, and the locked SQLite native runtime includes `linux-arm`. No platform is silently dropped; change the workflow, this documentation, and its verification if a future base image or dependency loses support.
 
-### Tags, metadata, and atomicity
+### Tags, metadata, and release flow
 
-| Tag | Mutability | Meaning |
-| --- | --- | --- |
-| `vX.Y.Z` | Immutable release | Next patch release derived from the highest existing `vX.Y.Z` Git tag, starting at `v0.1.0`. Never overwritten. |
-| `sha-<full-commit-sha>` | Immutable | Commit-derived tag for the exact source revision. |
-| `latest` | Mutable | Convenience pointer to the newest successfully published release. Do not use it for reproducible deployments. |
+| Tag | Meaning |
+| --- | --- |
+| `vX.Y.Z` | Release version derived from the highest existing `vX.Y.Z` Git tag, starting at `v0.1.0`. Treat it as an immutable release tag. |
+| `sha-<full-commit-sha>` | Commit-derived tag for the exact source revision. |
+| `latest` | Mutable convenience pointer to the newest successfully published release. Do not use it for reproducible deployments. |
 
-Release publication is serialized with a non-cancelling concurrency group. The version calculation refuses to reuse a tag on the current commit or an existing version tag, and the publish job checks both Git tags and Docker Hub for the immutable version and commit tags before building. If the current commit is already tagged as a release, the run reports that revision and publishes nothing. If either immutable tag already exists, the workflow either verifies that both tags reference the same manifest and finishes a previously interrupted recovery without rebuilding, or fails instead of overwriting an immutable tag.
+Release publication is serialized with a non-cancelling concurrency group. The version calculation refuses to reuse a Git tag on the current commit or an existing version tag. If the current commit is already tagged as a release, the run reports that revision and publishes nothing.
 
 The image receives `GIT_COMMIT=${{ github.sha }}` as a build argument, so the existing `Build__Commit` application value and Dockerfile `org.opencontainers.image.revision` label identify the source revision. Docker metadata also applies OCI labels for the source repository, revision, and version; `org.opencontainers.image.licenses` is omitted because this repository currently has no license file. BuildKit provenance (`mode=max`) and SBOM attestations are enabled for the multi-architecture build; the publish job verifies that the runnable platform manifests are present despite the additional attestation entries. If a future Docker Hub or client compatibility problem appears, disable those options explicitly and record the reason rather than silently dropping verification.
 
-The Git release tag is created and pushed only after the multi-architecture image push and remote manifest/platform verification succeed. A failed build or push therefore leaves no release tag. To recover a failed publication, rerun the failed workflow run or start the workflow manually from the default branch:
+The Git release tag is created and pushed only after the multi-architecture image push and remote manifest/platform verification succeed. A failed build, push, or verification therefore leaves no Git release tag. To recover a failed publication, rerun the failed workflow run or start the workflow manually from the default branch. Because no Git release tag exists for that commit, the rerun calculates the same version, republishes the same image tags, verifies the remote manifest, and then creates the Git tag.
 
-- If no image tags were pushed, the rerun builds and publishes the same version normally.
-- If the immutable version and commit tags were already pushed but pushing the Git tag failed, the rerun recognizes the matching existing manifest, skips rebuilding, repairs the mutable `latest` tag if needed, re-verifies all platforms, and creates the missing Git tag.
-- If only one immutable tag exists or the two tags reference different manifests, the workflow refuses to continue. Inspect the tags without overwriting them; after confirming which image matches the source revision, either finish the missing tag deliberately or remove the incomplete Docker Hub tag in the Hub UI and rerun. Never force-overwrite an immutable tag.
+This initial publishing flow follows the simpler reference implementation and does not query Docker Hub for pre-existing tags before building. Docker Hub permits overwriting tags, so a rerun after a partially successful publication or an external tag change can replace Docker Hub tags. Strict registry-side immutability checks, concurrency/retry guarantees, and recovery without republishing are tracked in [US-042](docs/user-stories/042-harden-docker-hub-release-immutability-and-recovery.md). Never overwrite a published release tag manually; publish changed images under a new version.
 
 ### Description synchronization
 
@@ -407,7 +405,7 @@ The [Docker Hub description workflow](.github/workflows/dockerhub-description.ym
 
 ### Pulling and inspecting a release
 
-Deploy a pinned immutable tag instead of `latest`, then validate the effective Compose configuration and startup:
+Deploy a pinned version tag instead of `latest`, then validate the effective Compose configuration and startup:
 
 ```bash
 export SCAN_BRIDGE_IMAGE="<dockerhub-user>/<image-name>:v0.1.0"
