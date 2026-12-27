@@ -2,6 +2,6 @@
 if ("serviceWorker" in navigator && window.isSecureContext) {
     window.addEventListener("load", () => {
         navigator.serviceWorker.register(new URL("scanNotificationServiceWorker.js", document.baseURI).pathname, { updateViaCache: "none" })
-            .catch(() => console.warn("Scan Bridge offline indication is unavailable."));
+            .catch(() => console.warn("Document Scan Bridge offline indication is unavailable."));
     });
 }
