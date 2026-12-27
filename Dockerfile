@@ -2,11 +2,14 @@ ARG DOTNET_SDK_VERSION=10.0.405
 ARG DOTNET_RUNTIME_VERSION=10.0.16
 ARG GIT_COMMIT=unknown
 
-FROM mcr.microsoft.com/dotnet/sdk:${DOTNET_SDK_VERSION}-noble AS build
+# Build on the native build platform: .NET does not support running under QEMU
+# emulation. The portable publish includes the runtime-specific native assets
+# for every target image and deliberately omits a host-platform apphost.
+FROM --platform=$BUILDPLATFORM mcr.microsoft.com/dotnet/sdk:${DOTNET_SDK_VERSION}-noble AS build
 WORKDIR /source
 COPY . .
 RUN dotnet restore PaperlessScanBridge.slnx --locked-mode \
- && dotnet publish src/PaperlessScanBridge.Web/PaperlessScanBridge.Web.csproj -c Release --no-restore -o /app
+ && dotnet publish src/PaperlessScanBridge.Web/PaperlessScanBridge.Web.csproj -c Release --no-restore -p:UseAppHost=false -o /app
 
 FROM mcr.microsoft.com/dotnet/aspnet:${DOTNET_RUNTIME_VERSION}-noble AS runtime
 ARG GIT_COMMIT
