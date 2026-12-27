@@ -16,6 +16,18 @@ The following device has been tested by a user; compatibility depends on firmwar
 
 Devices not listed here are **not necessarily unsupported**; they have not been verified by this project. They need a working network eSCL/AirScan scanner endpoint advertised through DNS-SD/mDNS, reachable from the Scan Bridge host, and a source supported by the installed sane-airscan backend. The advertised capabilities must pass Scan Bridge's validation. Actual scanning, feeder and duplex support depend on the device and must be tested; WSD-only and USB-only discovery are not currently supported by the application's setup workflow.
 
+## Install as a web app
+
+Serve Scan Bridge over **HTTPS**, including on your local network, with a certificate trusted by the device. `localhost` is also considered a secure context for local development. The browser, reverse proxy, and any identity provider must be able to reach the application normally; installation does not bypass authentication or change profile access.
+
+- **Android Chrome or Edge:** open Scan Bridge, then use the browser menu's **Install app** or **Add to Home screen**. Labels vary by browser and version.
+- **Desktop Chrome or Edge:** use the install icon in the address bar or the browser menu's install option. Manage or remove the app through the browser's installed-app list or the operating system.
+- **iPhone/iPad Safari:** use **Share → Add to Home Screen** and enable **Open as Web App** when offered. Remove the icon from the home screen. Platform behavior depends on iOS/iPadOS version.
+
+The regular website works without installation. Scanning, viewing documents, authentication and uploads require a live connection. On a network failure the app shows an offline or reconnect message; restore connectivity and retry intentionally. It never queues or automatically replays scanner actions or uploads. The service worker does not use offline caches for credentials, pages, profiles, scanner responses, scans or PDFs, and shares the existing browser-notification worker. Updates are fetched from the server; restart the installed app if the browser retains an older session.
+
+Installation, standalone display, sign-in and recovery still require verification on the target mobile and desktop browsers; browser and OS behavior varies. Uninstalling the web app removes its launcher, not server-side documents or accounts.
+
 ## Mobile-first application shell
 
 The protected application uses the same four destinations on every viewport: **Scan**, **Documents**, **Settings**, and **Status**. On phones they form a touch-sized bottom navigation; from tablet/desktop widths they use the persistent sidebar. The upper-right account menu always identifies the resolved shared-household or authenticated profile. In anonymous mode it explains that settings are shared; after OpenID Connect sign-in it presents the display name, safe provider image or initials, and the sign-out action without exposing provider boilerplate, identity keys, or tokens. The menu supports keyboard focus, Escape, outside-click, and touch input.

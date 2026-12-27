@@ -8,7 +8,7 @@ function serviceWorkerUrl() {
 
 async function ensureServiceWorker() {
     if (!("serviceWorker" in navigator)) return null;
-    registrationPromise ??= navigator.serviceWorker.register(serviceWorkerUrl()).catch(error => {
+    registrationPromise ??= navigator.serviceWorker.register(serviceWorkerUrl(), { updateViaCache: "none" }).catch(error => {
         console.warn("Notification service worker could not be registered; using the browser fallback.", error);
         return null;
     });
