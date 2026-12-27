@@ -14,10 +14,6 @@ Document Scan Bridge (Docker Hub image `floibach/document-management-scan-bridge
 
 The application discovers eSCL/AirScan scanners via DNS-SD/mDNS, validates the selected device through its `ScannerCapabilities` endpoint, and captures simplex or manual-duplex documents from the platen or automatic document feeder. It guides users through review, page editing, PDF creation, batch splitting, and Paperless upload. It starts with one shared anonymous profile and no login screen; optional OpenID Connect sign-in provides separate household profiles.
 
----
-
-This project is built and maintained in my free time. If it helps you or saves you some time, you can support my work on [![BuyMeACoffee](https://raw.githubusercontent.com/pachadotdev/buymeacoffee-badges/main/bmc-black.svg)](https://buymeacoffee.com/floibach). Thank you for your support!
-
 ## TL;DR
 
 - **What:** a guided scan-to-Paperless workflow for network scanners that support eSCL/AirScan.
