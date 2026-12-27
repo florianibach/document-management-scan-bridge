@@ -1,6 +1,17 @@
 # Corporate Identity: Document Scan Bridge
 
-Stand: 2026-12-27. Quelle: vom Nutzer bereitgestellte Corporate-Identity- und Corporate-Design-Vorlage für die Document Management Bridge (Übersichtsgrafiken mit App-Icon, Logo-System, Farbpalette, Typografie, Bildsprache und Anwendungsbeispielen). Dieses Dokument führt die Werte als Textbeschreibung auf; es ist kein Screenshot und speichert keine der Vorlagenbilder.
+Stand: 2026-12-27. Quelle: vom Nutzer bereitgestellte Corporate-Identity- und Corporate-Design-Vorlage für die Document Management Bridge (Übersichtsgrafiken mit App-Icon, Logo-System, Farbpalette, Typografie, Bildsprache und Anwendungsbeispielen). Die beiden Originalvorlagen liegen unter `docs/brand/images/`; die Werte sind zusätzlich hier als Textbeschreibung aufgeführt.
+
+## Vorlagen
+
+Die vom Nutzer bereitgestellten Originalbilder (JPEG) sind unverändert abgelegt:
+
+- `images/document-scan-bridge-app-icon.jpg` – primäres App-Icon, 1024 × 1024
+- `images/document-scan-bridge-corporate-identity-guide.jpg` – Corporate Identity & Corporate Design Guide, 864 × 1152
+
+![Document Scan Bridge App-Icon](images/document-scan-bridge-app-icon.jpg)
+
+![Document Scan Bridge Corporate Identity Guide](images/document-scan-bridge-corporate-identity-guide.jpg)
 
 ## Marke und Namensführung
 
@@ -91,5 +102,5 @@ Für kleine Texte auf hellem Hintergrund werden dunklere Töne derselben Farbfam
 
 ## Offene Punkte
 
-- Ursprüngliche Design-Masterdateien (z. B. editierbares Vektor-Original) lagen der Vorlage nicht bei; SVG-Marke und PNG-Icons wurden anhand der beschriebenen Werte neu erstellt.
+- Die Originalvorlagen liegen als Raster-JPEG vor; editierbare Design-Masterdateien (z. B. Vektor-Original) lagen nicht bei. SVG-Marke und PNG-Icons wurden anhand der beschriebenen Werte neu erstellt.
 - Eine vollständige visuelle Abnahme auf realen Mobil- und Desktop-Browsern sowie die Prüfung der Icon-Darstellung auf iOS/Android steht aus.
