@@ -44,5 +44,6 @@ The stories below form the planned MVP roadmap. Implement them in order unless n
 | [US-038](done/038-scan-session-interruptions-and-timeout.md) | Scan session interruptions and timeout decisions (done) | Recover open scan context across interruptions and devices |
 | [US-039](wont-implement/039-configurable-scanner-wake-and-sleep-investigation.md) | Configurable scanner wake-up and sleep investigation (won't implement) | Probe and setting removed following hardware testing |
 | [US-040](040-optional-flatbed-wake-probe.md) | Optional experimental flatbed wake job | Investigate safe cancellation before an ADF scan; not implemented or validated |
+| [US-041](041-browser-local-date-and-time.md) | Display timestamps in the browser's local time zone | User-visible instants follow each browser's time zone without changing stored values |
 
 Every story is subject to the shared [Definition of Done](../definition-of-done.md). Explicitly deferred items are not implied by an acceptance criterion.
