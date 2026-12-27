@@ -1,15 +1,16 @@
 {
   "id": "/",
-  "name": "Paperless Scan Bridge",
+  "name": "Document Scan Bridge",
   "short_name": "Scan Bridge",
   "description": "Scan documents and send them to Paperless-ngx.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#ffffff",
-  "theme_color": "#102b52",
+  "background_color": "#F8FAFC",
+  "theme_color": "#0F172A",
   "icons": [
     { "src": "/icons/scan-bridge-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
-    { "src": "/icons/scan-bridge-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+    { "src": "/icons/scan-bridge-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" },
+    { "src": "/icons/scan-bridge-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
   ]
 }

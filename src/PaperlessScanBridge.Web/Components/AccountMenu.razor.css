@@ -1,14 +1,14 @@
 .account-menu { position:relative; margin-left:1rem; }
-.account-trigger { min-height:2.75rem; max-width:min(20rem,55vw); display:flex; align-items:center; gap:.55rem; padding:.25rem .65rem; border:1px solid #aab4c2; border-radius:999px; background:#fff; color:#172033; font-weight:700; }
-.account-trigger:hover { background:#eef4fb; border-color:#68788d; }
-.account-trigger:focus-visible { outline:3px solid #258cfb; outline-offset:2px; }
+.account-trigger { min-height:2.75rem; max-width:min(20rem,55vw); display:flex; align-items:center; gap:.55rem; padding:.25rem .65rem; border:1px solid #CBD5E1; border-radius:999px; background:#fff; color:var(--brand-navy, #0F172A); font-weight:700; }
+.account-trigger:hover { background:#F1F5F9; border-color:#94A3B8; }
+.account-trigger:focus-visible { outline:3px solid var(--brand-cyan, #06B6D4); outline-offset:2px; }
 .account-trigger-label { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
-.account-avatar { width:2rem; height:2rem; flex:0 0 2rem; display:grid; place-items:center; overflow:hidden; border-radius:50%; background:#dcecff; color:#174f91; font-size:.78rem; font-weight:800; }
+.account-avatar { width:2rem; height:2rem; flex:0 0 2rem; display:grid; place-items:center; overflow:hidden; border-radius:50%; background:#CFFAFE; color:#0E7490; font-size:.78rem; font-weight:800; }
 .account-avatar img { width:100%; height:100%; object-fit:cover; }
 .account-neutral { font-size:.7rem; }
-.account-panel { position:absolute; z-index:1100; top:calc(100% + .45rem); right:0; width:min(21rem,calc(100vw - 1.5rem)); padding:1rem; border:1px solid #c8d0da; border-radius:.75rem; background:#fff; box-shadow:0 .6rem 1.6rem rgba(24,52,95,.2); white-space:normal; }
+.account-panel { position:absolute; z-index:1100; top:calc(100% + .45rem); right:0; width:min(21rem,calc(100vw - 1.5rem)); padding:1rem; border:1px solid #CBD5E1; border-radius:.85rem; background:#fff; box-shadow:0 .6rem 1.6rem rgba(15,23,42,.2); white-space:normal; }
 .account-panel p { margin-bottom:.75rem; }
-.account-heading { font-weight:800; }
+.account-heading { font-weight:800; color:var(--brand-navy, #0F172A); }
 .account-action { min-height:2.75rem; width:100%; }
 @media (max-width:640.98px) {
     .account-menu { margin-left:.5rem; }

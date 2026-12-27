@@ -1,8 +1,8 @@
-# UI-Konzept für paperless-scan-bridge
+# UI-Konzept für Document Scan Bridge
 
 ## Zielbild
 
-`paperless-scan-bridge` soll sich wie ein geführter, mobiler Scan-Assistent anfühlen: wenige Entscheidungen pro Schritt, große Touch-Ziele, klare Zustände und sichere Wiederaufnahme- beziehungsweise Retry-Möglichkeiten. Die Oberfläche soll nicht aus der aktuellen Implementierung abgeleitet werden, sondern aus den Anforderungen der abgeschlossenen und geplanten User Stories.
+`Document Scan Bridge` soll sich wie ein geführter, mobiler Scan-Assistent anfühlen: wenige Entscheidungen pro Schritt, große Touch-Ziele, klare Zustände und sichere Wiederaufnahme- beziehungsweise Retry-Möglichkeiten. Die Oberfläche soll nicht aus der aktuellen Implementierung abgeleitet werden, sondern aus den Anforderungen der abgeschlossenen und geplanten User Stories.
 
 Der ideale Ablauf führt Nutzerinnen und Nutzer durch diese Schritte:
 
@@ -828,6 +828,8 @@ Die UI zeigt keine Tokens, keine Dokumentinhalte, keine privaten Metadaten und k
 
 ## Visuelles Design
 
+Die verbindliche Corporate Identity mit Logo, Farbwerten, Typografie und Bildsprache steht in [Corporate Identity: Document Scan Bridge](brand/README.md).
+
 ### Stilrichtung
 
 - Ruhig, sachlich und produktiv.
@@ -840,11 +842,11 @@ Die UI zeigt keine Tokens, keine Dokumentinhalte, keine privaten Metadaten und k
 
 | Zustand | Farbe |
 | --- | --- |
-| Bereit / Erfolg | Grün |
-| Aktion läuft | Blau |
-| Nutzerentscheidung nötig | Gelb / Amber |
-| Fehler / blockiert | Rot |
-| Technische Info | Grau |
+| Bereit / Erfolg | Paperless Teal (`#0D9488`) |
+| Aktion läuft | Bridge Deep Navy / Scan Cyan (`#0F172A` / `#06B6D4`) |
+| Nutzerentscheidung nötig | Accent Amber (`#F59E0B`) |
+| Fehler / blockiert | Accent Coral (`#F43F5E`) |
+| Technische Info | Slate-Grau |
 
 ### Komponenten
 

@@ -317,6 +317,7 @@ Manual verification for a release should include `docker compose config`, contai
 
 ## Product documentation
 
+- [Corporate identity](docs/brand/README.md)
 - [User stories](docs/user-stories/README.md)
 - [Definition of Done](docs/definition-of-done.md)
 
