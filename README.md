@@ -63,7 +63,7 @@ export GIT_COMMIT="$(git rev-parse --short HEAD)"
 docker compose up --detach --build
 ```
 
-The image installs `sane-utils` and `sane-airscan` for both AMD64 and ARM64. Compose uses the Linux host network so multicast scanner discovery reaches the container; the configured `APPLICATION_HTTP_PORT` (default `8080`) is therefore opened directly by the application rather than published through Docker. The bind mounts `./app/data:/app/data` and `./app/temp:/app/temp` keep the selected scanner, generated SANE configuration, and temporary storage directly accessible on the host. Override `PAPERLESS_URL` and `PAPERLESS_TOKEN` through the environment; never commit the token.
+The image installs `sane-utils` and `sane-airscan` for AMD64, ARM64, and ARMv7 (`linux/arm/v7`). Compose uses the Linux host network so multicast scanner discovery reaches the container; the configured `APPLICATION_HTTP_PORT` (default `8080`) is therefore opened directly by the application rather than published through Docker. The bind mounts `./app/data:/app/data` and `./app/temp:/app/temp` keep the selected scanner, generated SANE configuration, and temporary storage directly accessible on the host. Override `PAPERLESS_URL` and `PAPERLESS_TOKEN` through the environment; never commit the token.
 
 No UID or GID configuration and no manual directory creation are required. Like many third-party images, the container starts through a small entrypoint: it creates the mounted directories when necessary, gives the image's built-in unprivileged .NET user access, and then immediately drops root privileges before starting the application. `APP_UID` is an internal variable supplied by Microsoft's ASP.NET base image, not a setting that users need to provide in Compose.
 
@@ -89,6 +89,7 @@ Example `.env`:
 
 ```dotenv
 GIT_COMMIT=local-dev
+SCAN_BRIDGE_IMAGE=paperless-scan-bridge:local
 APPLICATION_HTTP_PORT=8080
 PAPERLESS_URL=https://paperless.example.test
 PAPERLESS_TOKEN=replace-with-a-paperless-api-token
@@ -102,6 +103,7 @@ Do not commit `.env`, API tokens, client secrets, private scanner IDs, or privat
 
 | Compose variable | Container key | Default | Meaning |
 | --- | --- | --- | --- |
+| `SCAN_BRIDGE_IMAGE` | Compose image reference | `paperless-scan-bridge:local` | Image tag used for a local build or a pulled release. Set to an immutable Docker Hub tag such as `<user>/<image>:v0.1.0` for pinned deployments; not secret. |
 | `GIT_COMMIT` | `Build__Commit` image build argument and label | `unknown` | Shows the running source revision in the UI and OCI metadata. |
 | `APPLICATION_HTTP_PORT` | `ASPNETCORE_HTTP_PORTS` (set by the entrypoint) | `8080` | HTTP port listened on directly through Linux host networking. Integer from `1` to `65535`; not secret. |
 | `PAPERLESS_URL` | `Paperless__BaseUrl` | `http://paperless:8000` | Absolute `http://` or `https://` Paperless-ngx base URL used by connection checks, metadata loading, and uploads. HTTPS is recommended; HTTP is unencrypted. Credentials in the URL are rejected. |
@@ -356,7 +358,74 @@ This is the only outstanding hardware-dependent verification; discovery, parsing
 
 ## Continuous integration
 
-The [GitHub Actions build workflow](.github/workflows/build.yml) validates documentation, restores locked dependencies, builds and tests the solution, builds the container, and validates Compose.
+The [GitHub Actions build workflow](.github/workflows/build.yml) validates documentation, restores locked dependencies, builds and tests the solution, builds the container, and validates Compose. Pull requests also run the multi-architecture validation job in the [Docker image workflow](.github/workflows/docker-image.yml), which builds every release platform without logging in to Docker Hub or publishing anything.
+
+## Container image publishing
+
+The [Docker image workflow](.github/workflows/docker-image.yml) publishes versioned multi-architecture images to Docker Hub using repository secrets and a repository variable. Nothing in the workflow hard-codes a Docker Hub account or repository name.
+
+### Required GitHub configuration
+
+Configure these in the GitHub repository under **Settings → Secrets and variables → Actions**:
+
+| Kind | Name | Required value |
+| --- | --- | --- |
+| Repository secret | `DOCKERHUB_USERNAME` | Docker Hub account or namespace used for the image. |
+| Repository secret | `DOCKERHUB_TOKEN` | Docker Hub personal access token, not the account password. Grant read and write access for pushing images and updating the repository description; the workflow never deletes tags. If Docker Hub only offers combined scopes, use the smallest scope that includes read and write. |
+| Repository variable | `DOCKERHUB_IMAGENAME` | Docker Hub repository name without the namespace, for example `paperless-scan-bridge`. The image is pushed to `${DOCKERHUB_USERNAME}/${DOCKERHUB_IMAGENAME}`. |
+
+Create the Docker Hub repository `${DOCKERHUB_USERNAME}/${DOCKERHUB_IMAGENAME}` before the first publication if it does not already exist, and ensure the token owner has write access to it. Pushing the release Git tag uses the workflow's automatic `GITHUB_TOKEN` with the job's `contents: write` permission; no extra GitHub token is required unless repository or organization policy blocks workflow token pushes. The two Docker Hub secrets and the image-name variable are also used by the [Docker Hub description workflow](.github/workflows/dockerhub-description.yml). They are never needed in a deployed `.env` file or in the container image.
+
+### Triggers and platform support
+
+- Pushes to the default branch (`master`) publish a release unless the change only touches `README.md`, `docs/**`, the Docker Hub description workflow, or issue templates.
+- `workflow_dispatch` publishes manually when started from the default branch; manual runs from other branches only run the validation job.
+- Pull requests validate release tooling, generate dry-run metadata and tags, and build `linux/amd64`, `linux/arm64`, and `linux/arm/v7` without authenticating to Docker Hub or pushing. The validation job has read-only permissions and never references the Docker Hub secrets.
+- The publish platforms are `linux/amd64`, `linux/arm64`, and `linux/arm/v7`. The base images `mcr.microsoft.com/dotnet/sdk:10.0.405-noble` and `mcr.microsoft.com/dotnet/aspnet:10.0.16-noble` publish all three architectures, Ubuntu Noble provides `sane-utils` and `sane-airscan` for amd64, arm64, and armhf, and the locked SQLite native runtime includes `linux-arm`. No platform is silently dropped; change the workflow, this documentation, and its verification if a future base image or dependency loses support.
+
+### Tags, metadata, and atomicity
+
+| Tag | Mutability | Meaning |
+| --- | --- | --- |
+| `vX.Y.Z` | Immutable release | Next patch release derived from the highest existing `vX.Y.Z` Git tag, starting at `v0.1.0`. Never overwritten. |
+| `sha-<full-commit-sha>` | Immutable | Commit-derived tag for the exact source revision. |
+| `latest` | Mutable | Convenience pointer to the newest successfully published release. Do not use it for reproducible deployments. |
+
+Release publication is serialized with a non-cancelling concurrency group. The version calculation refuses to reuse a tag on the current commit or an existing version tag, and the publish job checks both Git tags and Docker Hub for the immutable version and commit tags before building. If the current commit is already tagged as a release, the run reports that revision and publishes nothing. If either immutable tag already exists, the workflow either verifies that both tags reference the same manifest and finishes a previously interrupted recovery without rebuilding, or fails instead of overwriting an immutable tag.
+
+The image receives `GIT_COMMIT=${{ github.sha }}` as a build argument, so the existing `Build__Commit` application value and Dockerfile `org.opencontainers.image.revision` label identify the source revision. Docker metadata also applies OCI labels for the source repository, revision, and version; `org.opencontainers.image.licenses` is omitted because this repository currently has no license file. BuildKit provenance (`mode=max`) and SBOM attestations are enabled for the multi-architecture build; the publish job verifies that the runnable platform manifests are present despite the additional attestation entries. If a future Docker Hub or client compatibility problem appears, disable those options explicitly and record the reason rather than silently dropping verification.
+
+The Git release tag is created and pushed only after the multi-architecture image push and remote manifest/platform verification succeed. A failed build or push therefore leaves no release tag. To recover a failed publication, rerun the failed workflow run or start the workflow manually from the default branch:
+
+- If no image tags were pushed, the rerun builds and publishes the same version normally.
+- If the immutable version and commit tags were already pushed but pushing the Git tag failed, the rerun recognizes the matching existing manifest, skips rebuilding, repairs the mutable `latest` tag if needed, re-verifies all platforms, and creates the missing Git tag.
+- If only one immutable tag exists or the two tags reference different manifests, the workflow refuses to continue. Inspect the tags without overwriting them; after confirming which image matches the source revision, either finish the missing tag deliberately or remove the incomplete Docker Hub tag in the Hub UI and rerun. Never force-overwrite an immutable tag.
+
+### Description synchronization
+
+The [Docker Hub description workflow](.github/workflows/dockerhub-description.yml) runs manually or when `README.md` or that workflow changes on the default branch. It synchronizes `README.md` to the Docker Hub repository description using the same `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN`, and `DOCKERHUB_IMAGENAME` values. Changing only documentation does not trigger an image release. Docker Hub limits the repository README to 25,000 bytes; the action truncates longer content with a warning, so this repository's longer README is synchronized up to that limit.
+
+### Pulling and inspecting a release
+
+Deploy a pinned immutable tag instead of `latest`, then validate the effective Compose configuration and startup:
+
+```bash
+export SCAN_BRIDGE_IMAGE="<dockerhub-user>/<image-name>:v0.1.0"
+docker compose pull scan-bridge
+docker compose up --detach --no-build
+curl --fail "http://127.0.0.1:${APPLICATION_HTTP_PORT:-8080}/health"
+```
+
+Inspect the remote manifest and platforms locally with Docker Buildx:
+
+```bash
+docker buildx imagetools inspect "$SCAN_BRIDGE_IMAGE"
+docker manifest inspect "$SCAN_BRIDGE_IMAGE"
+docker pull --platform linux/amd64 "$SCAN_BRIDGE_IMAGE"
+docker image inspect "$SCAN_BRIDGE_IMAGE" --format '{{json .Config.Labels}}'
+```
+
+The first authorized publication must be verified to confirm the remote manifest contains `linux/amd64`, `linux/arm64`, and `linux/arm/v7`; the publish workflow performs this check automatically before creating the Git release tag.
 
 ## Splitting scan batches into documents
 

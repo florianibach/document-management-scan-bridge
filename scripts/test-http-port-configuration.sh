@@ -40,8 +40,11 @@ assert_invalid 999999999999999999999999999999999999
 unset APPLICATION_HTTP_PORT
 
 compose_default=$(docker compose --file "$root/compose.yaml" config)
+printf '%s\n' "$compose_default" | grep -F 'image: paperless-scan-bridge:local' >/dev/null
 printf '%s\n' "$compose_default" | grep -F 'APPLICATION_HTTP_PORT: "8080"' >/dev/null
 printf '%s\n' "$compose_default" | grep -F 'http://127.0.0.1:8080/health' >/dev/null
+compose_release=$(SCAN_BRIDGE_IMAGE=floibach/paperless-scan-bridge:v0.1.0 docker compose --file "$root/compose.yaml" config)
+printf '%s\n' "$compose_release" | grep -F 'image: floibach/paperless-scan-bridge:v0.1.0' >/dev/null
 compose_override=$(APPLICATION_HTTP_PORT=49152 docker compose --file "$root/compose.yaml" config)
 printf '%s\n' "$compose_override" | grep -F 'APPLICATION_HTTP_PORT: "49152"' >/dev/null
 printf '%s\n' "$compose_override" | grep -F 'http://127.0.0.1:49152/health' >/dev/null

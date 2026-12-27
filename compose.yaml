@@ -1,5 +1,6 @@
 services:
   scan-bridge:
+    image: ${SCAN_BRIDGE_IMAGE:-paperless-scan-bridge:local}
     build:
       context: .
       args:
