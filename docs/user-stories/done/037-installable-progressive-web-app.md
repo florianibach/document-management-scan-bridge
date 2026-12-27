@@ -6,7 +6,7 @@
 
 ## Acceptance criteria
 
-Implementation note (2026-12-26): the manifest and icons use the existing notification worker, which provides a network-only navigation fallback and does not cache application data. Automated worker checks and an isolated Chromium online/offline/recovery smoke test pass. Actual installation, standalone behavior, authenticated workflow, scanner hardware and representative mobile/desktop browser verification remain open; the story is not yet marked done.
+Implementation note (2026-12-27): marked done at the user's request following their successful PWA test. The manifest and icons use the existing notification worker, which provides a network-only navigation fallback and does not cache application data. Automated worker checks and an isolated Chromium online/offline/recovery smoke test passed; the user reported that the deployed PWA worked. The specific browser/version and scope of their test were not recorded. Full authenticated workflow, scanner hardware, and representative mobile/desktop browser and installation verification remain open and are not implied by the done status.
 
 - Scan Bridge is installable on documented, supported mobile and desktop browsers over HTTPS. Installation shows a recognizable name and icon and launches the scan workflow in a standalone window where supported. The regular website remains usable without installation.
 - The installed app respects the existing sign-in, sign-out, profile isolation, and access controls. Scanner actions, document access, and Paperless uploads still require a live connection to the server.
