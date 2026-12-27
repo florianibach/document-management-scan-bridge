@@ -25,6 +25,10 @@ def main() -> None:
         assert trigger in image_workflow, f"missing trigger: {trigger}"
     assert '"README.md"' in image_workflow and '"docs/**"' in image_workflow
     assert PLATFORMS in image_workflow
+    version_output_step = 'bash scripts/calculate-release-version.sh >> "$GITHUB_OUTPUT"'
+    assert image_workflow.count(version_output_step) == 2, (
+        "version calculation must write to GITHUB_OUTPUT in both validate and publish jobs"
+    )
 
     validate_job = job_block(image_workflow, "validate")
     publish_job = job_block(image_workflow, "publish")

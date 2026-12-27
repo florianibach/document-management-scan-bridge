@@ -35,7 +35,7 @@ jobs:
 
       - name: Calculate dry-run version and commit tag
         id: version
-        run: bash scripts/calculate-release-version.sh
+        run: bash scripts/calculate-release-version.sh >> "$GITHUB_OUTPUT"
 
       - name: Set up QEMU
         uses: docker/setup-qemu-action@v3
@@ -89,7 +89,7 @@ jobs:
 
       - name: Calculate release version and commit tag
         id: version
-        run: bash scripts/calculate-release-version.sh
+        run: bash scripts/calculate-release-version.sh >> "$GITHUB_OUTPUT"
 
       - name: Report already released revision
         if: steps.version.outputs.already_released == 'true'
@@ -166,6 +166,10 @@ jobs:
           COMMIT_TAG: ${{ steps.version.outputs.commit_tag }}
         run: |
           set -euo pipefail
+          if [ -z "$VERSION" ] || [ -z "$COMMIT_TAG" ]; then
+            echo "::error::Calculated release version or commit tag is empty; refusing to verify or tag." >&2
+            exit 1
+          fi
           python3 scripts/verify-published-image.py "$DOCKERHUB_IMAGE" \
             --tag "$VERSION" \
             --tag "$COMMIT_TAG" \
