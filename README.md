@@ -1,10 +1,150 @@
 # paperless-scan-bridge
 
-`paperless-scan-bridge` is a small, self-hosted, mobile-first ASP.NET Core Blazor Server application for initiating scans on an HP network multifunction printer and sending the resulting documents to [Paperless-ngx](https://docs.paperless-ngx.com/).
+[![GitHub Repo](https://img.shields.io/badge/GitHub-Repository-blue?logo=github)](https://github.com/florianibach/document-management-scan-bridge)
 
-The guided workflow will support simplex scans and manual duplex scans, put pages into reading order, offer lightweight preview and editing, create a PDF, and upload it with metadata. The application is intended to run in Docker on a Raspberry Pi or another always-on host.
+[![Build](https://github.com/florianibach/document-management-scan-bridge/actions/workflows/build.yml/badge.svg)](https://github.com/florianibach/document-management-scan-bridge/actions/workflows/build.yml)
 
-The project discovers eSCL/AirScan scanners directly with DNS-SD/mDNS, validates a selected device through its `ScannerCapabilities` endpoint, and then exposes it to the SANE adapter. The selected scanner can capture simplex documents from a touch-friendly screen using the platen or automatic document feeder. Each job is written to its own temporary session directory; later stories add preview, editing, PDF creation, and upload.
+`paperless-scan-bridge` is a small, self-hosted, mobile-first ASP.NET Core Blazor Server application for scanning documents with a network multifunction printer and sending them to [Paperless-ngx](https://docs.paperless-ngx.com/). It is built for homelab environments and runs as a single Linux container on AMD64 or ARM64 hosts, including a Raspberry Pi.
+
+The application discovers eSCL/AirScan scanners via DNS-SD/mDNS, validates the selected device through its `ScannerCapabilities` endpoint, and captures simplex or manual-duplex documents from the platen or automatic document feeder. It guides users through review, page editing, PDF creation, batch splitting, and Paperless upload. It starts with one shared anonymous profile and no login screen; optional OpenID Connect sign-in provides separate household profiles.
+
+---
+
+This project is built and maintained in my free time. If it helps you or saves you some time, you can support my work on [![BuyMeACoffee](https://raw.githubusercontent.com/pachadotdev/buymeacoffee-badges/main/bmc-black.svg)](https://buymeacoffee.com/floibach). Thank you for your support!
+
+## TL;DR
+
+- **What:** a guided scan-to-Paperless workflow for network scanners that support eSCL/AirScan.
+- **Host:** one Linux Docker host, with host networking on the same network as the scanner and Paperless-ngx.
+- **Start:** clone the repository, configure `.env`, run `docker compose up --detach --build`, and open `http://<docker-host>:8080`.
+- **Profiles:** one shared anonymous profile by default; optional OpenID Connect login for separate profiles.
+- **Hardware:** the HP Color Laser MFP 178/179 is the only device tested so far; see [Supported devices](#supported-devices).
+
+## Quick start (anonymous mode)
+
+The repository includes a ready-to-use [`compose.yaml`](compose.yaml) that builds the image from source and starts with `PROFILE_MODE=Anonymous`. Clone the repository and create an untracked `.env` file next to the Compose file, replacing the example Paperless URL and token:
+
+```bash
+git clone https://github.com/florianibach/document-management-scan-bridge.git
+cd document-management-scan-bridge
+```
+
+```dotenv
+GIT_COMMIT=local-dev
+PAPERLESS_URL=https://paperless.example.test
+PAPERLESS_TOKEN=replace-with-a-paperless-api-token
+PROFILE_MODE=Anonymous
+```
+
+Start the service and verify readiness:
+
+```bash
+docker compose up --detach --build
+curl --fail "http://127.0.0.1:${APPLICATION_HTTP_PORT:-8080}/health"
+```
+
+Open `http://<docker-host>:8080` (or `http://localhost:8080` on the Docker host). On first use, open **Settings** to discover and select the scanner, then return to **Scan**. The Paperless token must belong to a user with read access to documents, correspondents, document types, and tags, and permission to add documents; see [Paperless-ngx einrichten und hochladen](#paperless-ngx-einrichten-und-hochladen).
+
+With the default anonymous mode there is no login screen: every visitor shares the same profile, scanner settings, Paperless defaults, and open scans. Anyone who can reach port `8080` can use Scan Bridge. Restrict access to the trusted LAN or put it behind an authenticating HTTPS reverse proxy, and use [OpenID Connect](#profile-mode-and-openid-connect-sign-in) when separate profiles are required.
+
+Multi-architecture Docker Hub images are not published yet; build the image from the repository for now. See [Project status](#project-status).
+
+### Minimal `compose.yaml`
+
+The checked-in [`compose.yaml`](compose.yaml) exposes additional optional settings and the full configuration table below. A minimal anonymous-mode deployment built from source looks like this:
+
+```yaml
+services:
+  scan-bridge:
+    build:
+      context: .
+      args:
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    # Required for mDNS discovery of eSCL/AirScan scanners on the LAN.
+    network_mode: host
+    environment:
+      APPLICATION_HTTP_PORT: ${APPLICATION_HTTP_PORT:-8080}
+      Paperless__BaseUrl: ${PAPERLESS_URL:-http://paperless:8000}
+      Paperless__ApiToken: ${PAPERLESS_TOKEN:-}
+      Profiles__Mode: ${PROFILE_MODE:-Anonymous}
+    volumes:
+      - ./app/data:/app/data
+      - ./app/temp:/app/temp
+    restart: unless-stopped
+```
+
+The minimal example relies on the application's built-in paths under `/app/data` and `/app/temp`; the supplied `compose.yaml` sets those keys explicitly and adds the remaining optional defaults. Do not add a `ports:` mapping while `network_mode: host` is active: the application listens directly on the host at `APPLICATION_HTTP_PORT` (default `8080`). The entrypoint creates the bind-mount directories if needed, gives the unprivileged image user access, and drops root privileges before starting the application. No Docker named volumes or manual UID/GID configuration are required. The image includes `sane-utils` and `sane-airscan` for AMD64 and ARM64.
+
+## Features
+
+### Scanning and workflow
+
+- Guided, mobile-first workflow with the steps Prepare, Scan, Review, PDF, and Send.
+- Direct DNS-SD/mDNS discovery of `_uscan._tcp` and `_uscans._tcp` scanners, validated against the device's eSCL `ScannerCapabilities` endpoint before selection.
+- Platen and automatic document feeder capture, including manual two-pass duplex with stack-flip guidance and page-order correction.
+- Source validation before each capture, activity/loading states, cancellation, long-scan timeout decisions, and browser notifications.
+- Preview pages, rotate them in 90-degree steps, and remove pages with confirmation; split a scan batch into multiple documents with independent Review → PDF → Send flows.
+- Lossless PDF creation from the original page images, with per-document Paperless metadata, tags, upload state, and retry handling.
+- Open saved scans can be resumed or discarded from the **Open scans** list; active files remain server-side under temporary storage.
+
+### Profiles and Paperless
+
+- **Anonymous mode** (default): one deployment-local shared profile without login; deployment-provided Paperless URL and token.
+- **OpenID Connect mode**: sign-in required, profiles isolated by provider issuer and subject, optional per-profile Paperless URL and encrypted API token, plus profile defaults for scanner and metadata.
+- Paperless-ngx connection checks, metadata loading, HTTP/HTTPS policy, visible operation errors with diagnostic IDs, and processing notices after upload.
+
+### Deployment and operations
+
+- Single Linux container with ARM64 and AMD64 support and a health endpoint at `/health`.
+- SQLite persistence, generated `sane-airscan` configuration, persisted ASP.NET Core data-protection keys, and bind mounts for host-visible data.
+- Host networking for scanner multicast discovery; no external database or message broker required.
+- Structured logs, a Status page, backup/restore and rollback documentation, and CI covering tests, the .NET build, container build, and Compose validation.
+
+## Architecture
+
+```text
+Mobile browser
+    │
+    ▼
+Blazor Server UI
+    │
+    ▼
+Workflow/application services
+    ├──► Scanner adapter ──► sane-airscan / scanimage ──► HP network MFP
+    ├──► Preview, page editing, and PDF assembly
+    ├──► SQLite
+    └──► Paperless-ngx REST API
+```
+
+The application is a single ASP.NET Core Blazor Server container. Workflows run server-side per browser circuit, while saved scan sessions and batch state are stored under `/app/temp`; SQLite stores configuration, profiles, defaults, and scan metadata under `/app/data`. Scanner discovery targets eSCL/AirScan devices on the local network, and the generated persistent `sane-airscan` configuration is linked into the package-standard `/etc/sane.d/airscan.conf` path.
+
+## Non-goals
+
+This project deliberately does **not** aim to:
+
+- Replace Paperless-ngx or act as a document archive; Paperless performs OCR and document processing.
+- Provide custom OCR tuning, PDF/A, searchable text, signatures, or document-management targets other than Paperless-ngx.
+- Support offline scanning, queued or background uploads, native app-store apps, or automatic replay of scanner actions and uploads.
+- Discover WSD-only or USB-only scanners; the setup workflow requires an eSCL/AirScan endpoint advertised via DNS-SD/mDNS.
+- Provide a built-in local account system or general multi-tenant identity management; use the shared anonymous mode or configured OpenID Connect profiles.
+- Reliably wake a sleeping scanner through experimental network probes; see the [supported-device notes](docs/supported-devices/hp-color-laser-mfp-178-179.md).
+
+## Important notes
+
+- **Linux host networking is required** for mDNS discovery. The scanner and Scan Bridge must be on the same network, with multicast DNS (UDP 5353) and eSCL traffic allowed by the firewall. On Docker Desktop, enable host networking or run the application directly with `dotnet run`.
+- **Anonymous mode has no authentication.** It is suitable for a trusted LAN or a protected reverse proxy, not direct exposure to the internet.
+- Keep `.env`, Paperless API tokens, OIDC client secrets, scanner identifiers, and private hostnames out of Git, screenshots, support requests, and shared diagnostics.
+- Only the HP Color Laser MFP 178/179 has been tested so far. Other devices need a working eSCL/AirScan endpoint and must be verified; feeder, duplex, and sleep behavior vary by model and firmware.
+- The container entrypoint prepares mounted directories and immediately drops root privileges. `APP_UID` is an internal base-image variable, not a Compose setting.
+
+## Data persistence
+
+The supplied Compose configuration uses bind mounts only, with no Docker named volumes:
+
+- `./app/data` contains the SQLite database (`bridge.db`), selected scanner state, generated SANE configuration, profile defaults, and ASP.NET Core data-protection keys (`dataprotection-keys/`).
+- `./app/temp` contains active scan sessions, source PNG pages, working copies, saved batch state, and generated PDFs.
+
+Back up `./app/data` while the container is stopped. Back up `./app/temp` only if you intentionally want to recover unfinished scan artifacts; an in-progress scanner process cannot be recovered after shutdown. Back up the data-protection key ring together with the database if profile tokens must remain decryptable. See [Deployment hardening](#deployment-hardening) for concrete backup and restore commands.
 
 ## Supported devices
 
@@ -18,9 +158,9 @@ Devices not listed here are **not necessarily unsupported**; they have not been 
 
 ## Mobile-first application shell
 
-The protected application uses the same four destinations on every viewport: **Scan**, **Documents**, **Settings**, and **Status**. On phones they form a touch-sized bottom navigation; from tablet/desktop widths they use the persistent sidebar. The upper-right account menu always identifies the resolved shared-household or authenticated profile. In anonymous mode it explains that settings are shared; after OpenID Connect sign-in it presents the display name, safe provider image or initials, and the sign-out action without exposing provider boilerplate, identity keys, or tokens. The menu supports keyboard focus, Escape, outside-click, and touch input.
+The application uses the same three destinations on every viewport: **Scan**, **Settings**, and **Status**. On phones they form a touch-sized bottom navigation; from tablet/desktop widths they use the persistent sidebar. The upper-right account menu always identifies the resolved shared-household or authenticated profile. In anonymous mode it explains that settings are shared; after OpenID Connect sign-in it presents the display name, safe provider image or initials, and the sign-out action without exposing provider boilerplate, identity keys, or tokens. The menu supports keyboard focus, Escape, outside-click, and touch input.
 
-**Scan** keeps the existing workflow behavior and shows only the current known step in the ordered sequence Prepare, Scan, Review, PDF, and Send. Scanner discovery and selection now live in **Settings**. Build, health, mDNS, capability-validation, and deployment guidance are separated under **Status**. **Documents** currently explains that active artifacts remain in the protected scan workflow; it does not promise a persisted history. State cards use concise messages and keep technical detail behind an explicit disclosure.
+**Scan** shows only the current known step in the ordered sequence Prepare, Scan, Review, PDF, and Send; when saved sessions exist, it lists them under **Open scans** for resume or confirmed dismissal. Scanner discovery and selection live in **Settings**. Build, health, mDNS, capability-validation, and deployment guidance are separated under **Status**. State cards use concise messages and keep technical detail behind an explicit disclosure.
 
 ## Local development
 
@@ -138,7 +278,7 @@ The source displayed on the initial page is the exact source submitted to `scani
 
 `Scanner:TimeoutSeconds` limits short discovery/capability commands. `Scanner:ScanTimeoutSeconds` is instead a 1,800-second (30-minute) user-confirmation interval: when it expires, the still-running process is left intact and the UI asks whether the scanner is still working. “Weiter warten” resets that interval; “Scan jetzt abbrechen” cancels the process and cleans the session. `Scanner:MaximumScanDurationSeconds` remains a final 14,400-second (four-hour) safety boundary for abandoned jobs. Compose exposes these as `SCANNER_SCAN_TIMEOUT_SECONDS` and `SCANNER_MAXIMUM_SCAN_DURATION_SECONDS`.
 
-The application stores complete PNG pages under `<TemporaryStorage:Path>/<session-id>/`. A cancelled, timed-out, failed, or empty scan removes its entire session, including partial files. Session identifiers and page counts may appear in logs, but scanner output, document content, command stderr, and file names are not logged. These files are deliberately not exposed over HTTP and are consumed only by the later preview/PDF stories.
+The application stores complete PNG pages under `<TemporaryStorage:Path>/<session-id>/`. A cancelled, timed-out, failed, or empty scan removes its entire session, including partial files. Session identifiers and page counts may appear in logs, but scanner output, document content, command stderr, and file names are not logged. These files are deliberately not exposed over HTTP and are consumed by preview, page editing, PDF creation, and upload.
 
 ## Manual duplex scanning
 
@@ -152,7 +292,7 @@ The active two-pass coordinator belongs to the current Blazor browser circuit ra
 
 After a successful simplex or manual-duplex scan, the active browser circuit shows every page in its current reading order. Responsive thumbnails use native lazy loading so large batches do not block the mobile screen. A page can be rotated clockwise in 90-degree steps or removed only through a separate confirmation action; page numbers are recalculated immediately.
 
-These edits are non-destructive session metadata: original PNG files retain their scan quality and are not changed or deleted. An unreadable or corrupt PNG is marked individually, while the remaining pages stay editable. Reloading the page intentionally discards the active edit state; persistence and final PDF application belong to the following stories.
+These edits are non-destructive session metadata: original PNG files retain their scan quality and are not changed or deleted. An unreadable or corrupt PNG is marked individually, while the remaining pages stay editable. Reloading the page intentionally discards the active edit state; saved scan pages and completed PDFs remain in temporary storage.
 
 When a batch is split into documents, each boundary follows the first remaining page of the later document rather than a numeric page position. Removing pages before or directly at that boundary therefore renumbers and advances the marker immediately; removing every page belonging to a document collapses its boundary instead of creating an empty document. The corrected boundaries are saved with the temporary batch and restored consistently after a refresh.
 
@@ -310,24 +450,6 @@ Manual verification for a release should include `docker compose config`, contai
 
 The stories are ordered as an initial implementation roadmap. Their acceptance criteria define scope; the shared Definition of Done describes the quality bar that applies to every story.
 
-## Proposed architecture
-
-```text
-Mobile browser
-    │
-    ▼
-Blazor Server UI
-    │
-    ▼
-Workflow/application services
-    ├──► Scanner adapter ──► sane-airscan / scanimage ──► HP network MFP
-    ├──► Preview, page editing, and PDF assembly
-    ├──► SQLite
-    └──► Paperless-ngx REST API
-```
-
-The MVP deliberately excludes multi-tenant authentication, custom OCR tuning, and document-management targets other than Paperless-ngx.
-
 ## Scanner hardware verification
 
 The target HP Color Laser MFP 179fnw was verified to return HTTP 200 and a valid eSCL `ScannerCapabilities` document from `/eSCL/ScannerCapabilities`. It reports platen and simplex ADF inputs, black-and-white/grayscale/RGB modes, 100/200/300 dpi profiles, and a maximum optical resolution of 600 dpi. Its HTTPS advertisement uses a certificate that is not trusted for its IP address, while its matching HTTP advertisement is usable; this is handled by the controlled fallback described above. Serial numbers and device UUIDs are intentionally not retained. Record the firmware from its status page before milestone acceptance and retain the output of:
@@ -352,3 +474,12 @@ After either a simplex or manual-duplex acquisition, the Review step treats all 
 After the boundaries are confirmed, each document follows the regular guided **Review → PDF → Send** path in order. The workflow stepper labels those three stages with the current document number and total, such as `2/3`, while the batch overview and completion action show how many documents remain. Every document has independent Paperless metadata, PDF preparation, download, upload result, and retry controls. A successful document is immutable and is not regenerated or uploaded when another document is retried. A split batch therefore cannot accidentally be submitted as one Paperless document.
 
 Boundary, metadata, PDF, and upload state is atomically stored next to the temporary scan pages using a non-reversible profile key. An ordinary Blazor reconnect keeps the scoped workflow, while a refresh reloads the matching profile's batch state from temporary storage. Clearing `TemporaryStorage:Path` removes this recovery data under the same lifetime policy as source pages and PDFs. The document download route authorizes the parent scan session before serving a generated child PDF; another profile receives not-found.
+
+## Project status
+
+**MVP implemented and usable for the tested HP device.**
+
+- The core scan workflow, anonymous and OpenID Connect profiles, PDF creation, Paperless upload, split batches, and resumable scan sessions are implemented on `master` with automated tests and CI.
+- Scanner hardware verification is currently limited to the HP Color Laser MFP 178/179; see [Supported devices](#supported-devices).
+- Published multi-architecture Docker Hub images are still open (US-035); the current documented path builds the image locally from the repository.
+- Planned and open work is tracked in the [user stories](docs/user-stories/README.md), including parallel login providers, Paperless default tags for split documents, workflow reset after final upload, runtime defaults, multi-architecture image publishing, an installable PWA, and the optional flatbed wake experiment.
