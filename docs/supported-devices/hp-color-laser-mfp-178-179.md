@@ -16,16 +16,20 @@ When a scan was requested while the device was sleeping, the user observed a bee
 
 If paper is already in the feeder while the device sleeps, inserting it again may be necessary to generate the wake event; alternatively wake the device manually using a control-panel button, wait for readiness, and then scan. Do not rely on an eSCL capability or `Idle` response alone to establish that the device is awake. Changing power-saving options can affect energy consumption.
 
-## Known issue: scanner discovery fails while the device is asleep
+## FAQ: Why is the scanner not found although the printer is reachable?
 
-On 2026-12-28 a user reported that **Search for scanners** returned no device even though the printer was reachable over the network. A fresh Scan Bridge instance, with no saved scanner, could not discover it; an existing instance only worked because it still had a saved scanner and generated `airscan.conf`.
+On 2026-12-28 a user reported that **Search for scanners** returned no device even though the printer answered ping and eSCL. A fresh Scan Bridge instance, with no saved scanner, could not discover it; an existing instance only worked because it still had a saved scanner and generated `airscan.conf`.
 
-Observed behaviour on `srv003`:
+**What observed behaviour?**
 
 - Ping and eSCL (`/eSCL/ScannerStatus`, `/eSCL/ScannerCapabilities`) answered HTTP 200.
 - Unicast DNS-SD queries to the printer's UDP port 5353 returned valid `_uscan._tcp` PTR/SRV/TXT records, including `rs=eSCL`, `is=platen,adf`, `cs=color,grayscale,binary` and `duplex=F`.
 - The printer did not answer multicast mDNS queries to `224.0.0.251`; `avahi-browse -rt _uscan._tcp` could not resolve the service while other LAN devices were visible through mDNS.
 - A read-only HTTP GET to the printer's web interface made a `_uscan._tcp` PTR announcement visible, but SRV/TXT resolution still timed out.
-- Turning the printer off and on restored normal multicast discovery. `avahi-browse -rt _uscan._tcp` resolved the full service record and Scan Bridge's `/api/scanners` immediately returned the scanner again.
+- Restarting the printer with the power switch restored normal multicast discovery. `avahi-browse -rt _uscan._tcp` resolved the full service record and Scan Bridge's `/api/scanners` immediately returned the scanner again.
 
-This matches the earlier power-save observation: an eSCL response or `Idle` status does not prove that the printer is fully awake, and the printer can be unreachable for discovery while still answering unicast HTTP/eSCL requests. The root cause in the printer firmware is not established. As a practical workaround, wake or power-cycle the printer before searching, or rely on an already saved scanner selection. A fresh installation cannot use discovery until the printer answers multicast mDNS again. No automatic unicast fallback is implemented in Scan Bridge; any manual `airscan.conf` or database entry is a workaround, not a fix for the discovery failure.
+**What should I do?**
+
+Waking the printer is not enough. In this case, waking or sending a request to the printer did not restore multicast discovery; the printer had to be actively restarted (powered off and on again). After the restart, **Search for scanners** found it immediately.
+
+The earlier power-save observation also showed that an eSCL response or `Idle` status does not prove that the printer is fully awake. It can answer unicast HTTP/eSCL requests while ignoring multicast mDNS, and a fresh installation cannot discover it until the printer answers multicast mDNS again. An already saved scanner selection can still work without new discovery. The root cause in the printer firmware is not established. No automatic unicast fallback is implemented in Scan Bridge; manually creating `airscan.conf` or a database entry is a workaround, not a fix (tracked in [US-044](../user-stories/044-deterministic-http-scanner-identification.md)).
