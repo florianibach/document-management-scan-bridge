@@ -17,6 +17,34 @@ namespace PaperlessScanBridge.Infrastructure.Persistence.Migrations
 #pragma warning disable 612, 618
             modelBuilder.HasAnnotation("ProductVersion", "10.0.2");
 
+            modelBuilder.Entity("PaperlessScanBridge.Infrastructure.Persistence.BackgroundNotificationDeliveryEntity", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("EventKey")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProfileId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<Guid>("SessionId")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ProfileId", "SessionId", "EventKey")
+                        .IsUnique();
+
+                    b.ToTable("BackgroundNotificationDeliveries");
+                });
+
             modelBuilder.Entity("PaperlessScanBridge.Infrastructure.Persistence.ProfileDefaultsEntity", b =>
                 {
                     b.Property<int>("Id")
@@ -91,6 +119,56 @@ namespace PaperlessScanBridge.Infrastructure.Persistence.Migrations
                         .IsUnique();
 
                     b.ToTable("ProfileServiceConfigurations");
+                });
+
+            modelBuilder.Entity("PaperlessScanBridge.Infrastructure.Persistence.PushSubscriptionEntity", b =>
+                {
+                    b.Property<string>("Id")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AuthSecret")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Endpoint")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("FailureCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Label")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("LastFailureAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("LastFailureStatusCode")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("LastSuccessAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("P256dh")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ProfileId")
+                        .IsRequired()
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Endpoint")
+                        .IsUnique();
+
+                    b.HasIndex("ProfileId");
+
+                    b.ToTable("PushSubscriptions");
                 });
 
             modelBuilder.Entity("PaperlessScanBridge.Infrastructure.Persistence.ScanSessionOwnerEntity", b =>

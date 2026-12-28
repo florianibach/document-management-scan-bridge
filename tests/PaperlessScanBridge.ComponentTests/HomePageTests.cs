@@ -1,7 +1,12 @@
 using Bunit;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.AspNetCore.Components;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.JSInterop;
 using PaperlessScanBridge.Application.Scanning;
+using PaperlessScanBridge.Infrastructure.Persistence;
 using PaperlessScanBridge.Web.Components.Pages;
 using PaperlessScanBridge.Web.Components;
 using PaperlessScanBridge.Web.Components.Layout;
@@ -11,12 +16,14 @@ using PaperlessScanBridge.Application.Paperless;
 using PaperlessScanBridge.Application.Profiles;
 using Microsoft.AspNetCore.Components.Authorization;
 using System.Security.Claims;
+using System.Text.Json;
 
 namespace PaperlessScanBridge.ComponentTests;
 
 public sealed class HomePageTests : BunitContext
 {
     private readonly BunitJSModuleInterop notifications;
+    private readonly BunitJSModuleInterop browserTime;
 
     public HomePageTests()
     {
@@ -26,6 +33,108 @@ public sealed class HomePageTests : BunitContext
         notifications.Setup<string>("enable").SetResult("enabled");
         notifications.Setup<string>("disable").SetResult("disabled");
         notifications.SetupVoid("show", _ => true);
+        browserTime = JSInterop.SetupModule("./browserTime.js");
+        browserTime.Setup<string>("format", _ => true).SetResult("Dec 27, 2026, 1:11 AM");
+    }
+
+    [Fact]
+    public void OpenScanAndScannerTimestampsUseBrowserFormatterForVisibleAndAccessibleText()
+    {
+        var createdAt = new DateTimeOffset(2026, 12, 27, 0, 11, 0, TimeSpan.Zero);
+        var validatedAt = new DateTimeOffset(2026, 12, 26, 23, 45, 0, TimeSpan.Zero);
+        using var openScans = new OpenScanFixture(createdAt);
+        AddServices(new DiscoveryStub(new([], []), validatedAt: validatedAt));
+        Services.AddSingleton(openScans.Sessions);
+
+        var page = Render<Home>();
+
+        page.WaitForAssertion(() =>
+        {
+            var heading = page.FindAll("h3.h6").Single(element => element.TextContent.Contains("Scan ·"));
+            Assert.Equal("Scan · Dec 27, 2026, 1:11 AM", heading.TextContent.Trim());
+            var discard = page.FindAll("button").Single(button => button.TextContent.Contains("Discard"));
+            Assert.Contains("scan from Dec 27, 2026, 1:11 AM", discard.TextContent);
+            Assert.Contains("Last validated", page.Markup);
+            Assert.Contains(browserTime.Invocations, invocation => invocation.Arguments[0]?.ToString() == "2026-12-27T00:11:00.000Z");
+            Assert.Contains(browserTime.Invocations, invocation => invocation.Arguments[0]?.ToString() == "2026-12-26T23:45:00.000Z");
+        });
+
+        page.Dispose();
+        var reloaded = Render<Home>();
+        reloaded.WaitForAssertion(() =>
+        {
+            var heading = reloaded.FindAll("h3.h6").Single(element => element.TextContent.Contains("Scan ·"));
+            Assert.Equal("Scan · Dec 27, 2026, 1:11 AM", heading.TextContent.Trim());
+            var discard = reloaded.FindAll("button").Single(button => button.TextContent.Contains("Discard"));
+            Assert.Contains("scan from Dec 27, 2026, 1:11 AM", discard.TextContent);
+        });
+    }
+
+    [Fact]
+    public void FallbackTimesRemainClearlyUtcAndConsistentInAccessibleLabel()
+    {
+        browserTime.Setup<string>("format", _ => true).SetException(new JSException("delayed"));
+        var createdAt = new DateTimeOffset(2026, 12, 27, 0, 11, 0, TimeSpan.Zero);
+        using var openScans = new OpenScanFixture(createdAt);
+        AddServices(new DiscoveryStub(new([], []), validatedAt: new DateTimeOffset(2026, 12, 26, 23, 45, 0, TimeSpan.Zero)));
+        Services.AddSingleton(openScans.Sessions);
+
+        var page = Render<Home>();
+
+        var heading = page.FindAll("h3.h6").Single(element => element.TextContent.Contains("Scan ·"));
+        Assert.Equal("Scan · 2026-12-27 00:11 UTC", heading.TextContent.Trim());
+        var discard = page.FindAll("button").Single(button => button.TextContent.Contains("Discard"));
+        Assert.Contains("scan from 2026-12-27 00:11 UTC", discard.TextContent);
+        Assert.Contains("2026-12-26 23:45 UTC", page.Markup);
+        Assert.DoesNotContain("Dec 27, 2026", page.Markup);
+    }
+
+    private sealed class OpenScanFixture : IDisposable
+    {
+        private readonly string root = Path.Combine(Path.GetTempPath(), "open-scans-" + Guid.NewGuid().ToString("N"));
+        public ScanSessions Sessions { get; }
+
+        public OpenScanFixture(DateTimeOffset createdAt)
+        {
+            Directory.CreateDirectory(root);
+            var options = new DbContextOptionsBuilder<BridgeDbContext>().UseSqlite($"Data Source={Path.Combine(root, "bridge.db")};Pooling=False").Options;
+            using (var db = new BridgeDbContext(options))
+            {
+                db.Database.Migrate();
+                var id = Guid.NewGuid();
+                var snapshot = new SavedScan(new SimplexScanSettings("dev", "ADF", ScanColorMode.Color, 300), false,
+                    Scan: new ScanJobSnapshot(id, ScanJobState.Completed, 1, "Ready for review", createdAt));
+                db.ScanSessionOwners.Add(new ScanSessionOwnerEntity
+                {
+                    SessionId = id,
+                    ProfileId = "test-profile",
+                    CreatedAt = createdAt,
+                    SnapshotJson = JsonSerializer.Serialize(snapshot)
+                });
+                db.SaveChanges();
+            }
+            Sessions = new ScanSessions(new Factory(options), new ServiceCollection().BuildServiceProvider().GetRequiredService<IServiceScopeFactory>(),
+                new Lifetime(), NullLogger<ScanSessions>.Instance);
+        }
+
+        public void Dispose()
+        {
+            Sessions.Dispose();
+            if (Directory.Exists(root)) Directory.Delete(root, true);
+        }
+
+        private sealed class Factory(DbContextOptions<BridgeDbContext> options) : IDbContextFactory<BridgeDbContext>
+        {
+            public BridgeDbContext CreateDbContext() => new(options);
+        }
+
+        private sealed class Lifetime : IHostApplicationLifetime
+        {
+            public CancellationToken ApplicationStarted => CancellationToken.None;
+            public CancellationToken ApplicationStopping => CancellationToken.None;
+            public CancellationToken ApplicationStopped => CancellationToken.None;
+            public void StopApplication() { }
+        }
     }
 
     [Fact]
@@ -578,9 +687,9 @@ public sealed class HomePageTests : BunitContext
         public Task<ScannerSelectionResult> ActivateSavedAsync(long id, CancellationToken token) => throw new NotSupportedException();
         public Task<SelectedScanner> SaveSaneProfileAsync(long id, ScannerDevice device, ScannerCapabilities capabilities, CancellationToken token) => throw new NotSupportedException();
     }
-    private sealed class DiscoveryStub(ScannerNetworkDiscoveryResult result, string? selectionDiagnostic = null) : IScannerDiscoveryService
+    private sealed class DiscoveryStub(ScannerNetworkDiscoveryResult result, string? selectionDiagnostic = null, DateTimeOffset? validatedAt = null) : IScannerDiscoveryService
     {
-        private readonly SelectedScanner saved = new(1, "HP Two", "10.0.0.2", 443, "https", "https://10.0.0.2/eSCL", DateTimeOffset.UtcNow, "airscan:test", ["Flatbed", "ADF Simplex", "ADF Alternate"], [300]);
+        private readonly SelectedScanner saved = new(1, "HP Two", "10.0.0.2", 443, "https", "https://10.0.0.2/eSCL", validatedAt ?? DateTimeOffset.UtcNow, "airscan:test", ["Flatbed", "ADF Simplex", "ADF Alternate"], [300]);
         public Task<ScannerNetworkDiscoveryResult>? DiscoveryPending { get; set; }
         public Task<ScannerSelectionResult>? ActivationPending { get; set; }
         public Task<ScannerSelectionResult>? SelectionPending { get; set; }

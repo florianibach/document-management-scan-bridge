@@ -33,3 +33,10 @@ The user reported on 2026-12-27 that notifications in the installed Android PWA 
 - US-026: notify users about scan timeout decisions.
 - US-037: installable Progressive Web App.
 - US-038: resumable scan sessions and the open-scans list.
+
+## Implementation status (2026-12-28)
+
+- Optional server-originated Web Push is implemented behind `BACKGROUND_NOTIFICATIONS_ENABLED` (default `false`). VAPID keys come from environment variables or a generated persistent key file under the data directory. SQLite stores profile-owned subscriptions and per-event deduplication rows through a versioned EF migration; logout, profile changes, disabled-feature startup, invalid push responses and user removal clean up associations.
+- Server-side scan workflow state changes dispatch generic, secret-free notifications for timeout decisions, duplex flip requests, pass-count mismatches, completion, failure and cancellation without requiring an open browser. The service worker shows them while the installed PWA is closed, focuses/navigates to the same-origin scan context on click and deduplicates the same event key across push and in-tab paths.
+- Settings provides explicit opt-in, permission/error states, subscribed-device list with local times, delivery-failure warnings and disable/remove controls. Automated coverage includes protocol encryption/VAPID signature tests, dispatcher deduplication and continuation, invalid-subscription cleanup, profile isolation, closed-page server delivery, key file persistence/permissions, request construction/status mapping, logout cleanup, component states and JavaScript client/worker behavior.
+- Manual verification on a representative Android device (installed PWA closed, backgrounded, screen locked, permission revocation and reinstall) and deployment-specific HTTPS/VAPID configuration validation remain open; the feature stays optional and this story is not marked done until those checks are recorded.

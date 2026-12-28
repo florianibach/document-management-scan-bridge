@@ -3,6 +3,7 @@
 @using PaperlessScanBridge.Application.Scanning
 @using PaperlessScanBridge.Application.Paperless
 @using PaperlessScanBridge.Application.Configuration
+@using System.Text.Json
 @inject IProfileDefaultsService Profiles
 @inject IProfileServiceConfigurationService ServiceConfiguration
 @inject IScannerDiscoveryService Discovery
@@ -114,10 +115,82 @@
   else if (notificationState == "unsupported") { <div class="alert alert-warning mt-3 mb-0">This browser does not support notifications.</div> }
  </div>
 </section>
+<section class="card mt-4 notification-panel" id="background-notifications">
+ <div class="card-body">
+  <h2 class="h4">Background notifications</h2>
+  <p>Get scan notifications on this device even while the installed Android PWA is closed or in the background. Requires HTTPS and current Chrome or Edge on Android; permission is requested only when you enable it.</p>
+  @if (backgroundLoading)
+  {
+   <div class="alert alert-info" role="status">Loading background notification status …</div>
+  }
+  else if (backgroundState is null || !backgroundState.ServerReachable)
+  {
+   <div class="alert alert-warning" role="alert">Background notification status could not be loaded. Check the connection and reload Settings.</div>
+  }
+  else
+  {
+   @if (!backgroundState.Supported)
+   {
+    <div class="alert alert-warning" role="alert">@(backgroundState.SupportReason == "insecure" ? "Background notifications require HTTPS (or localhost)." : "This browser does not support Web Push background notifications. Use current Chrome or Edge on Android over HTTPS.")</div>
+   }
+   else
+   {
+    @if (!backgroundState.Available)
+    {
+     <div class="alert alert-warning" role="alert">Background notifications are not enabled on this server.</div>
+    }
+    @if (backgroundState.Permission == "denied")
+    {
+     <div class="alert alert-warning" role="alert">Notifications are blocked by the browser for this site. Allow them in the site settings and reload Settings.</div>
+    }
+    @if (backgroundState.Subscribed)
+    {
+     <button id="disable-background-notifications" class="btn btn-outline-secondary w-100" disabled="@backgroundBusy" @onclick="DisableBackgroundAsync">Disable background notifications on this device</button>
+    }
+    else
+    {
+     <button id="enable-background-notifications" class="btn btn-outline-primary w-100" disabled="@(backgroundBusy || !backgroundState.Available || backgroundState.Permission == "denied")" @onclick="EnableBackgroundAsync">Enable background notifications</button>
+    }
+   }
+   @if (!string.IsNullOrWhiteSpace(backgroundActionMessage))
+   {
+    <div id="background-notification-status" class="alert @(backgroundActionError ? "alert-danger" : "alert-success") mt-3 mb-0" role="@(backgroundActionError ? "alert" : "status")">@backgroundActionMessage</div>
+   }
+   @if (backgroundState.Subscriptions.Count > 0)
+   {
+    <h3 class="h5 mt-4">Subscribed devices</h3>
+    @foreach (var subscription in backgroundState.Subscriptions)
+    {
+     <article class="border rounded p-3 mb-2" aria-busy="@backgroundBusy">
+      <div class="d-flex flex-column flex-md-row justify-content-between gap-3">
+       <div>
+        <strong>@subscription.Label</strong>
+        @if (subscription.Id == backgroundState.CurrentSubscriptionId) { <span class="badge text-bg-info ms-2">This device</span> }
+        <div class="text-body-secondary">Subscribed <LocalTime Value="@subscription.CreatedAt" /></div>
+       </div>
+       @if (removeBackgroundCandidate == subscription.Id)
+       {
+        <div class="d-flex gap-2"><button class="btn btn-danger" disabled="@backgroundBusy" @onclick="() => RemoveBackgroundSubscriptionAsync(subscription.Id)">Confirm remove</button><button class="btn btn-outline-secondary" disabled="@backgroundBusy" @onclick="() => removeBackgroundCandidate = null">Cancel</button></div>
+       }
+       else
+       {
+        <button class="btn btn-outline-danger" disabled="@backgroundBusy" @onclick="() => removeBackgroundCandidate = subscription.Id">Remove device</button>
+       }
+      </div>
+      @if (subscription.LastDeliveryFailed)
+      {
+       <div class="alert alert-warning mt-3 mb-0" role="alert">The last notification could not be delivered. Remove this device and enable background notifications again.</div>
+      }
+     </article>
+    }
+   }
+  }
+ </div>
+</section>
 
 @code {
  private bool loading = true, metadataLoading, serviceSaving, defaultsSaving, showPaperlessToken; private string? source, title; private long? scannerId, confirmForgetId, forgettingId; private int resolution = 300; private ScanColorMode colorMode = ScanColorMode.Color;
- private string? paperlessUrl, paperlessToken; private string notificationState = "disabled"; private IJSObjectReference? notificationModule; private ProfileServiceConfiguration serviceConfiguration = new(null,false,false,true,DateTimeOffset.MinValue); private EffectivePaperlessConfiguration? effective;
+ private string? paperlessUrl, paperlessToken; private string notificationState = "disabled"; private IJSObjectReference? notificationModule, backgroundModule; private BackgroundNotificationState? backgroundState; private bool backgroundLoading = true, backgroundBusy, backgroundActionError; private string? backgroundActionMessage, removeBackgroundCandidate; private ProfileServiceConfiguration serviceConfiguration = new(null,false,false,true,DateTimeOffset.MinValue); private EffectivePaperlessConfiguration? effective;
  private int? correspondentId, documentTypeId; private readonly HashSet<int> tagIds = []; private IReadOnlyList<string> errors = []; private IReadOnlyList<SelectedScanner> scanners = []; private PaperlessMetadata? metadata;
  private ProfileDefaultsSnapshot? savedDefaults; private ServiceSnapshot? savedService; private ActionFeedback saveStatus = ActionFeedback.None, removeStatus = ActionFeedback.None, resetStatus = ActionFeedback.None, metadataStatus = ActionFeedback.None, forgetFeedback = ActionFeedback.None;
  private bool scannerSetupBusy;
@@ -140,10 +213,99 @@
   }
   Apply(await Profiles.GetAsync()); serviceConfiguration = await ServiceConfiguration.GetAsync(); effective = await ServiceConfiguration.GetEffectiveAsync(); paperlessUrl=serviceConfiguration.BaseUrl; paperlessToken=serviceConfiguration.ApiToken; savedDefaults=CurrentDefaultsSnapshot(); savedService=new(paperlessUrl,paperlessToken); loading = false;
  }
- protected override async Task OnAfterRenderAsync(bool firstRender) { if (!firstRender) return; notificationModule = await JS.InvokeAsync<IJSObjectReference>("import", "./scanNotifications.js"); notificationState = await notificationModule.InvokeAsync<string>("getState"); StateHasChanged(); }
+ protected override async Task OnAfterRenderAsync(bool firstRender)
+ {
+  if (!firstRender) return;
+  notificationModule = await JS.InvokeAsync<IJSObjectReference>("import", "./scanNotifications.js");
+  notificationState = await notificationModule.InvokeAsync<string>("getState");
+  try
+  {
+   backgroundModule = await JS.InvokeAsync<IJSObjectReference>("import", "./backgroundNotifications.js");
+   await LoadBackgroundStateAsync();
+  }
+  catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException or InvalidOperationException)
+  {
+   backgroundLoading = false;
+   backgroundState = null;
+  }
+  StateHasChanged();
+ }
  private async Task EnableNotificationsAsync() { if (notificationModule is not null) notificationState = await notificationModule.InvokeAsync<string>("enable"); }
  private async Task DisableNotificationsAsync() { if (notificationModule is not null) notificationState = await notificationModule.InvokeAsync<string>("disable"); }
- public async ValueTask DisposeAsync() { if (notificationModule is not null) try { await notificationModule.DisposeAsync(); } catch (JSDisconnectedException) { } }
+ private static readonly JsonSerializerOptions BackgroundJsonOptions = new() { PropertyNameCaseInsensitive = true };
+ private async Task LoadBackgroundStateAsync()
+ {
+  if (backgroundModule is null) return;
+  var json = await backgroundModule.InvokeAsync<string>("getState");
+  backgroundState = JsonSerializer.Deserialize<BackgroundNotificationState>(json, BackgroundJsonOptions);
+  backgroundLoading = false;
+ }
+ private async Task EnableBackgroundAsync()
+ {
+  if (backgroundModule is null || backgroundBusy) return;
+  backgroundBusy = true; backgroundActionMessage = null; backgroundActionError = false;
+  try
+  {
+   var json = await backgroundModule.InvokeAsync<string>("enable");
+   var result = JsonSerializer.Deserialize<BackgroundNotificationResult>(json, BackgroundJsonOptions);
+   if (result?.State is not null) backgroundState = result.State;
+   backgroundActionError = !string.IsNullOrWhiteSpace(result?.Error);
+   backgroundActionMessage = result?.Error switch
+   {
+    null or "" => "Background notifications are enabled on this device.",
+    "permission-denied" => "Notifications are blocked by the browser. Allow them in the site settings and try again.",
+    "permission-not-granted" => "Notification permission was not granted. Background notifications remain off.",
+    "insecure-context" => "Background notifications require HTTPS (or localhost).",
+    "unsupported" => "This browser does not support Web Push background notifications. Use current Chrome or Edge on Android over HTTPS.",
+    "not-configured" => "Background notifications are not enabled on this server.",
+    "server-unreachable" => "The server could not be reached. Try again.",
+    _ => "Background notifications could not be enabled. Check the browser and server settings and try again."
+   };
+  }
+  catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException or InvalidOperationException)
+  {
+   backgroundActionError = true; backgroundActionMessage = "Background notifications could not be enabled. Check the browser and server settings and try again.";
+  }
+  finally { backgroundBusy = false; }
+ }
+ private async Task DisableBackgroundAsync()
+ {
+  if (backgroundModule is null || backgroundBusy) return;
+  backgroundBusy = true; backgroundActionMessage = null; backgroundActionError = false; removeBackgroundCandidate = null;
+  try
+  {
+   var json = await backgroundModule.InvokeAsync<string>("disable");
+   var result = JsonSerializer.Deserialize<BackgroundNotificationResult>(json, BackgroundJsonOptions);
+   if (result?.State is not null) backgroundState = result.State;
+   backgroundActionError = !string.IsNullOrWhiteSpace(result?.Error);
+   backgroundActionMessage = backgroundActionError ? "Background notifications could not be completely removed. Check the browser settings and try again." : "Background notifications are disabled on this device.";
+  }
+  catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException or InvalidOperationException)
+  {
+   backgroundActionError = true; backgroundActionMessage = "Background notifications could not be disabled. Try again.";
+  }
+  finally { backgroundBusy = false; }
+ }
+ private async Task RemoveBackgroundSubscriptionAsync(string id)
+ {
+  if (backgroundModule is null || backgroundBusy) return;
+  backgroundBusy = true; backgroundActionMessage = null; backgroundActionError = false;
+  try
+  {
+   var json = await backgroundModule.InvokeAsync<string>("removeSubscription", id);
+   var result = JsonSerializer.Deserialize<BackgroundNotificationResult>(json, BackgroundJsonOptions);
+   if (result?.State is not null) backgroundState = result.State;
+   backgroundActionError = !string.IsNullOrWhiteSpace(result?.Error);
+   backgroundActionMessage = backgroundActionError ? "The subscribed device could not be removed. Try again." : "The subscribed device was removed.";
+   removeBackgroundCandidate = null;
+  }
+  catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException or InvalidOperationException)
+  {
+   backgroundActionError = true; backgroundActionMessage = "The subscribed device could not be removed. Try again.";
+  }
+  finally { backgroundBusy = false; }
+ }
+ public async ValueTask DisposeAsync() { if (notificationModule is not null) try { await notificationModule.DisposeAsync(); } catch (JSDisconnectedException) { } if (backgroundModule is not null) try { await backgroundModule.DisposeAsync(); } catch (JSDisconnectedException) { } }
  private void Apply(ProfileDefaults value) { scannerId=value.ScannerId; source=value.Source; colorMode=value.ColorMode; resolution=value.ResolutionDpi; title=value.Title; correspondentId=value.CorrespondentId; documentTypeId=value.DocumentTypeId; tagIds.Clear(); tagIds.UnionWith(value.TagIds); }
  private void DefaultsEdited() { ClearCompletedActionFeedback(); }
  private void ServiceEdited() { ClearCompletedActionFeedback(); }
@@ -190,4 +352,7 @@
  private void ClearAllActionFeedback() { ClearCompletedActionFeedback(); metadataStatus=ActionFeedback.None; }
  private sealed record ProfileDefaultsSnapshot(long? ScannerId,string? Source,ScanColorMode ColorMode,int Resolution,string? Title,int? CorrespondentId,int? DocumentTypeId,string Tags);
  private sealed record ServiceSnapshot(string? Url,string? Token);
+ private sealed record BackgroundNotificationState(bool Supported,string? SupportReason,string Permission,bool ServerReachable,string? ServerError,bool EnabledOnServer,bool Available,string? ProfileToken,List<BackgroundSubscriptionState> Subscriptions,bool Subscribed,string? CurrentSubscriptionId,string? Error);
+ private sealed record BackgroundSubscriptionState(string Id,string Label,DateTimeOffset CreatedAt,bool LastDeliveryFailed);
+ private sealed record BackgroundNotificationResult(BackgroundNotificationState? State,string? Error);
 }

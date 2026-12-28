@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using PaperlessScanBridge.Application.Configuration;
 using PaperlessScanBridge.Application.Documents;
 using PaperlessScanBridge.Application.Profiles;
+using PaperlessScanBridge.Application.Notifications;
 using PaperlessScanBridge.Application.Scanning;
 using PaperlessScanBridge.Infrastructure.Persistence;
 
@@ -24,7 +25,8 @@ public sealed record OpenScan(Guid Id, DateTimeOffset CreatedAt, string Status);
 // One application instance owns the physical scanner and the live jobs. SQLite is the durable
 // source for recovery, not a distributed work queue. No job is dispatched again after a restart.
 public sealed class ScanSessions(IDbContextFactory<BridgeDbContext> database, IServiceScopeFactory scopes,
-    IHostApplicationLifetime lifetime, ILogger<ScanSessions> logger, IScanBatchStore? legacyBatches = null) : IDisposable
+    IHostApplicationLifetime lifetime, ILogger<ScanSessions> logger, IScanBatchStore? legacyBatches = null,
+    IBackgroundNotificationTrigger? notificationTrigger = null) : IDisposable
 {
     private readonly object sync = new();
     private readonly Dictionary<Guid, ScanSession> live = [];
@@ -108,7 +110,7 @@ public sealed class ScanSessions(IDbContextFactory<BridgeDbContext> database, IS
         try
         {
             scope.ServiceProvider.GetRequiredService<ScanJobProfile>().Owner = profile;
-            var session = new ScanSession(id, profile.Id, saved, scope, value => Persist(id, profile.Id, value), logger);
+            var session = new ScanSession(id, profile.Id, saved, scope, value => Persist(id, profile.Id, value), logger, notificationTrigger);
             if (restoring) session.Restore(lifetime.ApplicationStopping);
             live.Add(id, session);
             return session;
@@ -137,6 +139,7 @@ public sealed class ScanSession : IScanBatchStore, IDisposable
     private readonly IServiceScope scope;
     private readonly Action<SavedScan> persist;
     private readonly ILogger logger;
+    private readonly IBackgroundNotificationTrigger? notificationTrigger;
     private readonly object journal = new();
     private readonly SemaphoreSlim commands = new(1, 1);
     private volatile SavedScan saved;
@@ -151,7 +154,7 @@ public sealed class ScanSession : IScanBatchStore, IDisposable
     public ScanBatchWorkflow Batch { get; }
     public event Action? Changed;
 
-    internal ScanSession(Guid id, string owner, SavedScan saved, IServiceScope scope, Action<SavedScan> persist, ILogger logger)
+    internal ScanSession(Guid id, string owner, SavedScan saved, IServiceScope scope, Action<SavedScan> persist, ILogger logger, IBackgroundNotificationTrigger? notificationTrigger = null)
     {
         Id = id;
         Owner = owner;
@@ -159,6 +162,7 @@ public sealed class ScanSession : IScanBatchStore, IDisposable
         this.scope = scope;
         this.persist = persist;
         this.logger = logger;
+        this.notificationTrigger = notificationTrigger;
         var services = scope.ServiceProvider;
         Simplex = (SimplexScanWorkflow)services.GetRequiredService<ISimplexScanWorkflow>();
         Duplex = (ManualDuplexWorkflow)services.GetRequiredService<IManualDuplexWorkflow>();
@@ -254,7 +258,21 @@ public sealed class ScanSession : IScanBatchStore, IDisposable
         {
             logger.LogError(exception, "Could not save capture state for scan {SessionId}", Id);
         }
+        NotifyCaptureState();
         Notify();
+    }
+
+    private void NotifyCaptureState()
+    {
+        if (notificationTrigger is null) return;
+        foreach (var request in BackgroundNotificationEvents.FromSnapshots(Owner, Id, saved.Scan, saved.Duplex))
+        {
+            try { notificationTrigger.Notify(request); }
+            catch (Exception exception)
+            {
+                logger.LogWarning("Could not queue background notification for scan {SessionId} ({FailureType})", Id, exception.GetType().Name);
+            }
+        }
     }
 
     private void Save(SavedScan value)

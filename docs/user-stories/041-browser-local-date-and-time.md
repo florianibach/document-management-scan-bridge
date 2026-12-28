@@ -30,3 +30,9 @@ The server-rendered `Home.razor` currently uses `ToLocalTime()` for open-scan cr
 - US-017: settings, status and diagnostics.
 - US-037: installed PWA.
 - US-038: resumable scan sessions and the open-scans list.
+
+## Implementation status (2026-12-28)
+
+- `browserTime.js` formats instants with the browser's `Intl.DateTimeFormat` and locale/time-zone defaults; date-only values use a UTC calendar-date path so they never shift. `LocalTime.razor` renders a clearly labelled UTC fallback until browser interop returns and re-formats when its value changes.
+- Open-scan headings, the discard button's accessible text and scanner `Last validated` use the component; stored UTC/offset-aware values, ordering and API responses are unchanged. Reload/reopen applies a changed browser time zone or locale.
+- Node tests cover two browser time zones/locales, DST, non-whole-hour offsets, day rollover, historical offsets, date-only values and invalid input. Component tests cover UTC fallback, visible/accessible consistency, reload and parameter coverage. Representative Android/PWA and desktop browser manual verification remains open.

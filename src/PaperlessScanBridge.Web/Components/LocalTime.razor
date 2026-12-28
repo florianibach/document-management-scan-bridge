@@ -1,0 +1,72 @@
+@inject IJSRuntime JS
+@implements IAsyncDisposable
+
+<time datetime="@IsoValue" data-local-time="@ModeNormalized" class="@Class">@(_formatted ?? FallbackText)</time>
+
+@code {
+    [Parameter] public DateTimeOffset? Value { get; set; }
+    [Parameter] public string? DateValue { get; set; }
+    [Parameter] public string Mode { get; set; } = "datetime";
+    [Parameter] public string? Class { get; set; }
+
+    private IJSObjectReference? module;
+    private string? _formatted;
+    private string? _formattedFor;
+    private string? _parameterKey;
+    private bool _disposed;
+
+    private string ModeNormalized => Mode == "date" ? "date" : "datetime";
+    private string? RawValue => ModeNormalized == "date"
+        ? DateValue
+        : Value?.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ", System.Globalization.CultureInfo.InvariantCulture);
+    private string? IsoValue => ModeNormalized == "date" ? DateValue : RawValue;
+    private string FallbackText => ModeNormalized == "date"
+        ? DateValue ?? ""
+        : Value is { } value
+            ? value.ToUniversalTime().ToString("yyyy-MM-dd HH:mm 'UTC'", System.Globalization.CultureInfo.InvariantCulture)
+            : "";
+
+    protected override void OnParametersSet()
+    {
+        var key = $"{ModeNormalized}|{RawValue}";
+        if (_parameterKey != key)
+        {
+            _parameterKey = key;
+            _formatted = null;
+            _formattedFor = null;
+        }
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        var key = $"{ModeNormalized}|{RawValue}";
+        if (_formatted is not null || _formattedFor == key || RawValue is not { Length: > 0 }) return;
+        try
+        {
+            module ??= await JS.InvokeAsync<IJSObjectReference>("import", "./browserTime.js");
+            var result = await module.InvokeAsync<string>("format", RawValue, ModeNormalized);
+            _formattedFor = key;
+            if (!string.IsNullOrWhiteSpace(result))
+            {
+                _formatted = result;
+                if (_disposed) return;
+                StateHasChanged();
+            }
+        }
+        catch (Exception exception) when (exception is JSException or JSDisconnectedException or OperationCanceledException or InvalidOperationException)
+        {
+            // Keep the clearly labelled UTC fallback if browser interop is unavailable or delayed.
+            _formattedFor = key;
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        if (module is not null)
+        {
+            try { await module.DisposeAsync(); }
+            catch (JSDisconnectedException) { }
+        }
+    }
+}
