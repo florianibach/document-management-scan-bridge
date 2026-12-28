@@ -14,6 +14,7 @@ using PaperlessScanBridge.Web;
 using PaperlessScanBridge.Application.Documents;
 using PaperlessScanBridge.Application.Paperless;
 using PaperlessScanBridge.Application.Profiles;
+using PaperlessScanBridge.Application.Configuration;
 using Microsoft.AspNetCore.Components.Authorization;
 using System.Security.Claims;
 using System.Text.Json;
@@ -27,6 +28,7 @@ public sealed class HomePageTests : BunitContext
 
     public HomePageTests()
     {
+        Services.AddSingleton(new BrandingOptions());
         Services.AddSingleton(new ScannerSetupOperationGate(TimeSpan.FromMinutes(1)));
         notifications = JSInterop.SetupModule("./scanNotifications.js");
         notifications.Setup<string>("getState").SetResult("disabled");

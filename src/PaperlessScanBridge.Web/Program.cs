@@ -45,6 +45,8 @@ Directory.CreateDirectory(dataProtectionStorage.Path);
 
 var profileOptions = builder.Configuration.GetSection(ProfileOptions.SectionName).Get<ProfileOptions>() ?? new();
 builder.Services.AddSingleton(profileOptions);
+var brandingOptions = builder.Configuration.GetSection(BrandingOptions.SectionName).Get<BrandingOptions>() ?? new();
+builder.Services.AddSingleton(brandingOptions);
 if (profileOptions.Mode == ProfileMode.OpenIdConnect)
 {
     builder.Services.AddAuthentication(options =>
@@ -167,6 +169,18 @@ app.Use(async (context, next) =>
 {
     if (context.Request.Path == "/scanNotificationServiceWorker.js" || context.Request.Path == "/manifest.webmanifest")
         context.Response.OnStarting(() => { context.Response.Headers.CacheControl = "no-cache"; return Task.CompletedTask; });
+    await next();
+});
+var manifestDocument = PwaManifest.Create(PwaManifest.LoadTemplate(app.Environment.WebRootPath), brandingOptions);
+app.Use(async (context, next) =>
+{
+    if (context.Request.Path == "/manifest.webmanifest" && HttpMethods.IsGet(context.Request.Method))
+    {
+        context.Response.ContentType = "application/manifest+json; charset=utf-8";
+        context.Response.Headers.CacheControl = "no-cache";
+        await context.Response.WriteAsync(manifestDocument);
+        return;
+    }
     await next();
 });
 if (profileOptions.Mode == ProfileMode.OpenIdConnect) { app.UseAuthentication(); app.UseAuthorization(); }

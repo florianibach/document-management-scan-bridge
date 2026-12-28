@@ -170,7 +170,7 @@ Scan Bridge can be installed as a progressive web app. Serve it over **HTTPS**, 
 
 The normal website works without installing anything. Scanning, viewing documents, signing in and uploading need a live connection. If the network drops, the app shows an offline or reconnect message; restore the connection and retry when you're ready. It never queues or automatically replays scanner actions or uploads. The service worker doesn't cache credentials, pages, profiles, scanner responses, scans or PDFs for offline use, and it shares the existing notification worker. Updates come from the server; restart the installed app if the browser keeps an older session around.
 
-Installation, standalone display, sign-in and recovery still need checking on the target mobile and desktop browsers, since browser and OS behavior varies. Uninstalling the web app only removes its launcher, not server-side documents or accounts. Background notifications are an optional separate opt-in under **Settings**; see [Browser notifications](#browser-notifications).
+Installation, standalone display, sign-in and recovery still need checking on the target mobile and desktop browsers, since browser and OS behavior varies. Uninstalling the web app only removes its launcher, not server-side documents or accounts. Set `APP_NAME` (for example `APP_NAME=Scan Bridge Dev`) and optionally `APP_SHORT_NAME` before recreating the container to give this installation a distinct PWA name; `/manifest.webmanifest` is generated with the configured name and no-cache headers, and an already installed PWA may need reinstalling or waiting for the browser to refresh its manifest. Background notifications are an optional separate opt-in under **Settings**; see [Browser notifications](#browser-notifications).
 
 ## Mobile-first application shell
 
@@ -245,6 +245,8 @@ SCANNER_SCAN_TIMEOUT_SECONDS=1800
 SCANNER_MAXIMUM_SCAN_DURATION_SECONDS=14400
 BACKGROUND_NOTIFICATIONS_ENABLED=false
 BACKGROUND_NOTIFICATIONS_VAPID_SUBJECT=mailto:scan-bridge@localhost
+# Optional installation name, for example for a dev instance:
+# APP_NAME=Scan Bridge Dev
 ```
 
 Do not commit `.env`, API tokens, client secrets, private scanner IDs, or private hostnames. After changing variables, recreate the service with `docker compose up --detach --build` and confirm the effective configuration with `docker compose config` before sharing diagnostics.
@@ -275,6 +277,8 @@ Do not commit `.env`, API tokens, client secrets, private scanner IDs, or privat
 | `OIDC_AUTHORITY` | `Authentication__Oidc__Authority` | empty | OpenID Connect issuer/authority, for example `https://accounts.google.com`. Required when `PROFILE_MODE=OpenIdConnect`. |
 | `OIDC_CLIENT_ID` | `Authentication__Oidc__ClientId` | empty | OIDC web application client ID. Treat deployment-specific values as sensitive operational metadata. |
 | `OIDC_CLIENT_SECRET` | `Authentication__Oidc__ClientSecret` | empty | OIDC web application client secret. Secret; store only in `.env` or a secret manager. |
+| `APP_NAME` | `Branding__Name` | empty (effective `Document Scan Bridge`) | Overrides the installed PWA name, home-screen label, Apple web-app title and page titles. When set without `APP_SHORT_NAME`, the short/label name follows this value, for example `APP_NAME=Scan Bridge Dev`. Not secret. |
+| `APP_SHORT_NAME` | `Branding__ShortName` | empty (effective `Scan Bridge`, or `APP_NAME` when only that is set) | Optional separate launcher/manifest short name for the PWA. Not secret. |
 | `BACKGROUND_NOTIFICATIONS_ENABLED` | `BackgroundNotifications__Enabled` | `false` | Enables optional server-originated Web Push for installed Android PWAs. When disabled, existing push subscriptions are removed at startup and the UI shows the feature as unavailable; the in-tab browser notifications keep working. Not secret. |
 | `BACKGROUND_NOTIFICATIONS_VAPID_SUBJECT` | `BackgroundNotifications__VapidSubject` | `mailto:scan-bridge@localhost` | VAPID contact subject sent to push services. Must be a `mailto:` or `https://` URI; set a monitored contact for production deployments. Not secret. |
 | `BACKGROUND_NOTIFICATIONS_VAPID_PUBLIC_KEY` | `BackgroundNotifications__VapidPublicKey` | empty | Optional explicit VAPID public key (base64url, uncompressed P-256 point). Provide together with the matching private key to avoid the generated key file. Public value, not secret. |

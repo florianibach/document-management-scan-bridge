@@ -1,6 +1,7 @@
 @page "/scanner-setup"
 @rendermode InteractiveServer
 
-<PageTitle>Scanner setup · Document Scan Bridge</PageTitle>
+@inject PaperlessScanBridge.Application.Configuration.BrandingOptions Branding
+<PageTitle>@($"Scanner setup · {Branding.ApplicationName}")</PageTitle>
 <header class="page-heading"><p class="eyebrow">Preparation</p><h1>Scanner setup</h1><p>Find and safely validate a network scanner before starting a scan. Saved scanners can be forgotten under Settings.</p></header>
 <ScannerSetup />

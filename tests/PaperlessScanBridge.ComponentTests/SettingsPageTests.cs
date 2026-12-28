@@ -15,6 +15,7 @@ public sealed class SettingsPageTests : BunitContext
     private readonly BunitJSModuleInterop browserTime;
     public SettingsPageTests()
     {
+        Services.AddSingleton(new BrandingOptions());
         Services.AddSingleton(new PaperlessOptions());
         Services.AddSingleton(new ScannerSetupOperationGate(TimeSpan.FromMinutes(1)));
         notifications = JSInterop.SetupModule("./scanNotifications.js");

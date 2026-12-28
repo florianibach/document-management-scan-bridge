@@ -19,12 +19,13 @@
 @inject IScanBatchWorkflow CircuitBatchWorkflow
 @inject ICurrentProfileAccessor CurrentProfile
 @inject IJSRuntime JS
+@inject PaperlessScanBridge.Application.Configuration.BrandingOptions Branding
 @inject IServiceProvider Services
 @inject NavigationManager Navigation
 @implements IAsyncDisposable
 @rendermode InteractiveServer
 
-<PageTitle>Scan · Document Scan Bridge</PageTitle>
+<PageTitle>@($"Scan · {Branding.ApplicationName}")</PageTitle>
 <header class="page-heading"><h1>Scan</h1><p>Prepare, capture, review, and safely send a document.</p></header>
 @if (SessionId is not null)
 {

@@ -12,10 +12,11 @@
 @inject IPaperlessClient Paperless
 @inject PaperlessOptions PaperlessConfiguration
 @inject IJSRuntime JS
+@inject BrandingOptions Branding
 @implements IAsyncDisposable
 @rendermode InteractiveServer
 
-<PageTitle>Profile settings · Document Scan Bridge</PageTitle>
+<PageTitle>@($"Profile settings · {Branding.ApplicationName}")</PageTitle>
 <NavigationLock ConfirmExternalNavigation="@HasUnsavedChanges" OnBeforeInternalNavigation="ConfirmNavigationAsync" />
 <header class="page-heading"><p class="eyebrow">Administration</p><h1>Settings</h1><p>Manage profiles, scanners, Paperless, and notifications.</p></header>
 <ScannerSetup ScannerReady="ScannerReadyAsync" Disabled="@(loading || forgettingId is not null || defaultsSaving)" BusyChanged="ScannerSetupBusyChanged" />

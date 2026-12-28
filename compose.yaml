@@ -36,6 +36,8 @@ services:
       BackgroundNotifications__VapidSubject: ${BACKGROUND_NOTIFICATIONS_VAPID_SUBJECT:-mailto:scan-bridge@localhost}
       BackgroundNotifications__VapidPublicKey: ${BACKGROUND_NOTIFICATIONS_VAPID_PUBLIC_KEY:-}
       BackgroundNotifications__VapidPrivateKey: ${BACKGROUND_NOTIFICATIONS_VAPID_PRIVATE_KEY:-}
+      Branding__Name: ${APP_NAME:-}
+      Branding__ShortName: ${APP_SHORT_NAME:-}
     volumes:
       - ./app/data:/app/data
       - ./app/temp:/app/temp

@@ -1,4 +1,5 @@
 @page "/documents"
-<PageTitle>Documents · Document Scan Bridge</PageTitle>
+@inject PaperlessScanBridge.Application.Configuration.BrandingOptions Branding
+<PageTitle>@($"Documents · {Branding.ApplicationName}")</PageTitle>
 <header class="page-heading"><p class="eyebrow">Workspace</p><h1>Documents</h1><p>Active scan results remain associated with their protected browser and profile context.</p></header>
 <AppStateCard Kind="empty" Title="No separate document list" Message="Active pages, PDFs, and uploads remain safely available in the current scan workflow."><ChildContent><a class="btn btn-primary btn-lg" href="/">Go to scan</a></ChildContent></AppStateCard>
