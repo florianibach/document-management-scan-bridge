@@ -2,17 +2,40 @@ using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Authentication.OpenIdConnect;
 using Microsoft.Extensions.Options;
+using PaperlessScanBridge.Application.Notifications;
 using PaperlessScanBridge.Application.Profiles;
 
 namespace PaperlessScanBridge.Web;
 
 public static class LocalSignOutEndpoint
 {
+    public static Task<IResult> SignOutAsync(
+        HttpContext context,
+        IOptions<ProfileOptions> options,
+        ILoggerFactory loggerFactory) =>
+        SignOutAsync(context, options, loggerFactory, null, null);
+
     public static async Task<IResult> SignOutAsync(
         HttpContext context,
         IOptions<ProfileOptions> options,
-        ILoggerFactory loggerFactory)
+        ILoggerFactory loggerFactory,
+        ICurrentProfileAccessor? currentProfile,
+        IBackgroundNotificationSubscriptionService? notifications)
     {
+        if (currentProfile is not null && notifications is not null)
+        {
+            try
+            {
+                var profile = await currentProfile.GetRequiredAsync();
+                await notifications.RemoveAllForProfileAsync(profile.Id);
+            }
+            catch (Exception exception)
+            {
+                loggerFactory.CreateLogger("PaperlessScanBridge.Authentication")
+                    .LogWarning("Background-notification cleanup during sign-out failed ({FailureType}); continuing with local sign-out.", exception.GetType().Name);
+            }
+        }
+
         await context.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
 
         if (options.Value.Mode != ProfileMode.OpenIdConnect)

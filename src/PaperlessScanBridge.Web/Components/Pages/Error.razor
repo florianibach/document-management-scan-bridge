@@ -1,7 +1,8 @@
 ﻿@page "/Error"
 @using System.Diagnostics
+@inject PaperlessScanBridge.Application.Configuration.BrandingOptions Branding
 
-<PageTitle>Error · Document Scan Bridge</PageTitle>
+<PageTitle>@($"Error · {Branding.ApplicationName}")</PageTitle>
 
 <h1 class="text-danger">Error.</h1>
 <h2 class="text-danger">An error occurred while processing your request.</h2>

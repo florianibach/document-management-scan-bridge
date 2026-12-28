@@ -1,6 +1,7 @@
 @page "/status"
 @inject BuildInformation Build
-<PageTitle>Status · Document Scan Bridge</PageTitle>
+@inject PaperlessScanBridge.Application.Configuration.BrandingOptions Branding
+<PageTitle>@($"Status · {Branding.ApplicationName}")</PageTitle>
 <header class="page-heading"><p class="eyebrow">Operations &amp; diagnostics</p><h1>Status</h1><p>Technical information is intentionally separated from the daily scan workflow.</p></header>
 <div class="row g-3">
  <div class="col-12 col-lg-6"><AppStateCard Kind="success" Title="Application ready" Message="The public health endpoint can be checked by Compose and monitoring."><ChildContent><a class="btn btn-outline-primary" href="/health">Open health check</a></ChildContent></AppStateCard></div>

@@ -6,6 +6,11 @@ function serviceWorkerUrl() {
     return new URL("scanNotificationServiceWorker.js", document.baseURI).pathname;
 }
 
+function notificationTag(eventKey) {
+    const session = eventKey.split(":", 1)[0];
+    return session ? `scan-${session}` : eventKey;
+}
+
 async function ensureServiceWorker() {
     if (!("serviceWorker" in navigator)) return null;
     registrationPromise ??= navigator.serviceWorker.register(serviceWorkerUrl(), { updateViaCache: "none" }).catch(error => {
@@ -38,13 +43,28 @@ export function disable() {
     return getState();
 }
 
+async function alreadyShown(registration, tag, eventKey) {
+    if (!registration?.getNotifications) return false;
+    try {
+        const notifications = await registration.getNotifications({ tag });
+        return notifications.some(notification => notification.data?.eventKey === eventKey);
+    } catch {
+        return false;
+    }
+}
+
 export async function show(title, message, eventKey) {
     if (getState() !== "enabled") return false;
     const deliveredKey = `${deliveredPrefix}${eventKey}`;
     if (sessionStorage.getItem(deliveredKey) === "true") return false;
-    const options = { body: message, tag: eventKey, data: { url: document.baseURI } };
+    const tag = notificationTag(eventKey);
+    const options = { body: message, tag, data: { url: document.baseURI, eventKey } };
     try {
         const registration = await ensureServiceWorker();
+        if (registration && await alreadyShown(registration, tag, eventKey)) {
+            sessionStorage.setItem(deliveredKey, "true");
+            return false;
+        }
         if (registration) await registration.showNotification(title, options);
         else {
             const notification = new Notification(title, options);

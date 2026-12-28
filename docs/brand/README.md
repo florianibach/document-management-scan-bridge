@@ -97,7 +97,7 @@ Für kleine Texte auf hellem Hintergrund werden dunklere Töne derselben Farbfam
 - **Navigation:** inaktive Einträge in hellem Grau auf Navy, aktiver Eintrag in Scan Cyan mit Navy-Schrift und Navy-Symbol; Motive als Inline-SVG.
 - **Primäraktionen:** Bridge Deep Navy mit Paper-White-Schrift; Fokusringe in Scan Cyan. Outline-Varianten in Navy.
 - **Statusfarben:** Paperless Teal für Erfolg, Accent Amber für Warnungen, Accent Coral für Fehler; Status wird immer zusätzlich über Text oder Symbol kommuniziert, nie nur über Farbe.
-- **PWA und Browser:** `theme_color` `#0F172A`, `background_color` `#F8FAFC`, Anzeigename `Document Scan Bridge`, Kurzname `Scan Bridge`; Favicon und Apple-Touch-Icon entsprechend der Marke.
+- **PWA und Browser:** `theme_color` `#0F172A`, `background_color` `#F8FAFC`, Anzeigename standardmäßig `Document Scan Bridge`, Kurzname standardmäßig `Scan Bridge`; Favicon und Apple-Touch-Icon entsprechend der Marke. Abweichende Namen (zum Beispiel `Scan Bridge Dev`) werden über `APP_NAME` und optional `APP_SHORT_NAME` gesetzt.
 - **Barrierefreiheit:** Bedienziele mindestens 44 × 44 px, sichtbare Fokusindikatoren, Kontraste für Text und Zustände geprüft; die Markenfarben werden für Flächen und Akzente eingesetzt, dunklere abgeleitete Töne für kleinen Fließtext.
 
 ## Offene Punkte

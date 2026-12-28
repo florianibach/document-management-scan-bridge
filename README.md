@@ -84,11 +84,12 @@ Manual duplex is one of the main scan workflows in Scan Bridge. Put a two-sided 
 - Guided, mobile-first workflow with the steps Prepare, Scan, Review, PDF and Send.
 - Direct DNS-SD/mDNS discovery of `_uscan._tcp` and `_uscans._tcp` scanners, validated against the device's eSCL `ScannerCapabilities` endpoint before selection.
 - Flatbed and automatic document feeder capture, including manual two-pass duplex with stack-flip guidance and page-order correction.
-- Source validation before each capture, loading states, cancellation, long-scan timeout decisions and browser notifications.
+- Source validation before each capture, loading states, cancellation, long-scan timeout decisions and browser notifications. Optional server-originated Web Push can notify an installed Android PWA while it is closed or in the background.
 - Preview pages, rotate them in 90-degree steps, and remove pages after confirmation. A scan batch can also be split into several documents, each with its own Review → PDF → Send flow.
 - Lossless PDF creation from the original page images, with per-document Paperless metadata, tags, upload state and retry handling.
 - Open saved scans can be resumed or discarded from the **Open scans** list. Active files stay on the server in temporary storage.
 - Installable, online-first Progressive Web App (PWA) with an offline notice. It does not replay scanner actions or uploads automatically.
+- Browser-local date and time formatting for open scans and scanner validation, with a clearly labelled UTC fallback during prerendering.
 
 ### Profiles and Paperless
 
@@ -144,7 +145,7 @@ Scan Bridge is meant to stay focused. It is not:
 
 The Compose setup uses bind mounts only, with no Docker named volumes:
 
-- `./app/data` contains the SQLite database (`bridge.db`), selected scanner state, generated SANE configuration, profile defaults, and ASP.NET Core data-protection keys (`dataprotection-keys/`).
+- `./app/data` contains the SQLite database (`bridge.db`), selected scanner state, generated SANE configuration, profile defaults, ASP.NET Core data-protection keys (`dataprotection-keys/`), and, when background notifications are enabled, the VAPID key file (`background-notifications-vapid.json`, mode 0600) unless keys are supplied through the environment. The database also holds push subscription rows and delivery deduplication records when that feature is used.
 - `./app/temp` contains active scan sessions, source PNG pages, working copies, saved batch state and generated PDFs.
 
 Back up `./app/data` while the container is stopped. Copy `./app/temp` too if you want to keep unfinished scans; a running scanner process cannot be recovered after shutdown. If stored profile tokens need to stay decryptable, back up the data-protection key ring together with the database. Concrete backup and restore commands are under [Deployment hardening](#deployment-hardening).
@@ -169,7 +170,7 @@ Scan Bridge can be installed as a progressive web app. Serve it over **HTTPS**, 
 
 The normal website works without installing anything. Scanning, viewing documents, signing in and uploading need a live connection. If the network drops, the app shows an offline or reconnect message; restore the connection and retry when you're ready. It never queues or automatically replays scanner actions or uploads. The service worker doesn't cache credentials, pages, profiles, scanner responses, scans or PDFs for offline use, and it shares the existing notification worker. Updates come from the server; restart the installed app if the browser keeps an older session around.
 
-Installation, standalone display, sign-in and recovery still need checking on the target mobile and desktop browsers, since browser and OS behavior varies. Uninstalling the web app only removes its launcher, not server-side documents or accounts.
+Installation, standalone display, sign-in and recovery still need checking on the target mobile and desktop browsers, since browser and OS behavior varies. Uninstalling the web app only removes its launcher, not server-side documents or accounts. Set `APP_NAME` (for example `APP_NAME=Scan Bridge Dev`) and optionally `APP_SHORT_NAME` before recreating the container to give this installation a distinct PWA name; `/manifest.webmanifest` is generated with the configured name and no-cache headers, and an already installed PWA may need reinstalling or waiting for the browser to refresh its manifest. Background notifications are an optional separate opt-in under **Settings**; see [Browser notifications](#browser-notifications).
 
 ## Mobile-first application shell
 
@@ -242,6 +243,10 @@ PAPERLESS_TIMEOUT_SECONDS=60
 PAPERLESS_SHOW_HTTP_WARNING=true
 SCANNER_SCAN_TIMEOUT_SECONDS=1800
 SCANNER_MAXIMUM_SCAN_DURATION_SECONDS=14400
+BACKGROUND_NOTIFICATIONS_ENABLED=false
+BACKGROUND_NOTIFICATIONS_VAPID_SUBJECT=mailto:scan-bridge@localhost
+# Optional installation name, for example for a dev instance:
+# APP_NAME=Scan Bridge Dev
 ```
 
 Do not commit `.env`, API tokens, client secrets, private scanner IDs, or private hostnames. After changing variables, recreate the service with `docker compose up --detach --build` and confirm the effective configuration with `docker compose config` before sharing diagnostics.
@@ -272,6 +277,12 @@ Do not commit `.env`, API tokens, client secrets, private scanner IDs, or privat
 | `OIDC_AUTHORITY` | `Authentication__Oidc__Authority` | empty | OpenID Connect issuer/authority, for example `https://accounts.google.com`. Required when `PROFILE_MODE=OpenIdConnect`. |
 | `OIDC_CLIENT_ID` | `Authentication__Oidc__ClientId` | empty | OIDC web application client ID. Treat deployment-specific values as sensitive operational metadata. |
 | `OIDC_CLIENT_SECRET` | `Authentication__Oidc__ClientSecret` | empty | OIDC web application client secret. Secret; store only in `.env` or a secret manager. |
+| `APP_NAME` | `Branding__Name` | empty (effective `Document Scan Bridge`) | Overrides the installed PWA name, home-screen label, Apple web-app title and page titles. When set without `APP_SHORT_NAME`, the short/label name follows this value, for example `APP_NAME=Scan Bridge Dev`. Not secret. |
+| `APP_SHORT_NAME` | `Branding__ShortName` | empty (effective `Scan Bridge`, or `APP_NAME` when only that is set) | Optional separate launcher/manifest short name for the PWA. Not secret. |
+| `BACKGROUND_NOTIFICATIONS_ENABLED` | `BackgroundNotifications__Enabled` | `false` | Enables optional server-originated Web Push for installed Android PWAs. When disabled, existing push subscriptions are removed at startup and the UI shows the feature as unavailable; the in-tab browser notifications keep working. Not secret. |
+| `BACKGROUND_NOTIFICATIONS_VAPID_SUBJECT` | `BackgroundNotifications__VapidSubject` | `mailto:scan-bridge@localhost` | VAPID contact subject sent to push services. Must be a `mailto:` or `https://` URI; set a monitored contact for production deployments. Not secret. |
+| `BACKGROUND_NOTIFICATIONS_VAPID_PUBLIC_KEY` | `BackgroundNotifications__VapidPublicKey` | empty | Optional explicit VAPID public key (base64url, uncompressed P-256 point). Provide together with the matching private key to avoid the generated key file. Public value, not secret. |
+| `BACKGROUND_NOTIFICATIONS_VAPID_PRIVATE_KEY` | `BackgroundNotifications__VapidPrivateKey` | empty | Optional explicit VAPID private key (base64url, 32 bytes). Secret; keep it in `.env` or a secret manager. If both key variables are empty while the feature is enabled, Scan Bridge generates and persists `./app/data/background-notifications-vapid.json` with mode `0600`. |
 
 
 Advanced ASP.NET Core configuration keys can also be set directly with double underscores, but prefer the documented Compose variables above for supported deployments.
@@ -408,9 +419,25 @@ Cookies use ASP.NET Core data-protection keys stored in `/app/data/dataprotectio
 
 ## Browser notifications
 
-Use **Enable notifications** under **Settings** to opt in. The browser then tells you when a simplex scan needs a timeout decision, duplex fronts are ready to flip, pass counts differ, or a scan completes or fails. A timeout notification explains that the scan is still running and brings you back to the existing Scan Bridge tab when clicked. If you choose to keep waiting, you can get one new notification when the next interval expires. Permission is never requested on page load. If permission is denied or unsupported, the page explains it and the in-app decision controls remain available.
+### In-tab notifications
 
-The opt-in and delivered-event keys live in the browser tab's `sessionStorage`. Reconnects and repeated state events therefore don't repeat an already delivered notification, and no application singleton stores notification state. Delivery uses a service worker, so an open app tab can also raise an OS notification while another tab or app has focus. Clicking it focuses the existing scan page. The Blazor page has to stay open and connected to receive the scan transition; this release does not implement server-originated Web Push for a fully closed browser. On Android, notifications in the installed PWA currently work only while the app is open; background delivery is tracked in [US-043](docs/user-stories/043-pwa-background-notifications-on-android.md). Notifications and service workers require a secure HTTPS origin (or `localhost`).
+Use **Enable notifications** under **Settings** to opt in. The browser then tells you when a simplex scan needs a timeout decision, duplex fronts are ready to flip, pass counts differ, or a scan completes or fails. A timeout notification explains that the scan is still running and brings you back to the existing Scan Bridge scan context when clicked. If you choose to keep waiting, you can get one new notification when the next interval expires. Permission is never requested on page load. If permission is denied or unsupported, the page explains it and the in-app decision controls remain available. This in-tab opt-in lives in the browser tab's `sessionStorage` and uses the shared cache-free service worker. The Blazor page has to stay open and connected to receive these scan transitions.
+
+### Background notifications on Android (optional)
+
+When the server operator sets `BACKGROUND_NOTIFICATIONS_ENABLED=true`, an installed Android Chrome or Edge PWA can receive scan notifications while the app is closed, in the background or with the screen locked, as far as the browser and operating system permit. The shipped deployment default is `false`, so deployments that do not configure it keep the existing in-tab behavior. The feature requires HTTPS (or `localhost`), a secure context and a browser with Web Push/PushManager support; current Chromium-based Chrome and Edge on Android with the PWA installed are the supported target. Desktop and other mobile browsers keep the in-tab notification behavior unless separately verified; iOS is out of scope. Browser/OS battery optimization and manufacturer settings can delay or suppress background delivery, so treat the Android device check below as a manual verification step.
+
+Enabling background notifications is always an explicit user action under **Settings → Background notifications**: the browser asks for notification permission, and only after permission is granted does Scan Bridge create a push subscription and add this device/browser to the current profile. The settings page lists the subscribed devices with their browser label and local creation time, can remove any subscription, and reports unsupported browsers, denied permission, a disabled server feature and failed deliveries without disabling the in-app scan controls. Subscription endpoints, keys and auth secrets stay on the server. They are never returned by status APIs, shown in the UI, written to logs or included in a test/diagnostic response.
+
+Server-side workflows dispatch notifications independently of an open Blazor circuit for scan timeout decisions, duplex flip requests, unequal duplex pass counts, completed scans and failed scans; cancellation events replace the earlier timeout notification for the same scan. Each notification contains only a short generic title and instruction, never document content, filenames, Paperless metadata, API tokens, scanner identifiers or provider tokens. Clicking it opens or focuses the same-origin `/scan/<session-id>` context; normal sign-in is still required when OpenID Connect is enabled. Notifications never start, approve, retry or cancel a scan, PDF or upload; continuing, retrying or cancelling remains an explicit in-app action.
+
+Delivery is deduplicated per profile, scan session and event key. The same event is delivered at most once across reconnects, PWA relaunches and duplicate state events, while a later timeout interval gets a new decision number and may notify again. Notifications for one scan session use one tag, so a newer timeout decision, completion or cancellation replaces the older notification on the device. Expired or revoked subscriptions answered with HTTP 404, 410 or 400 are removed automatically; temporary push-service failures are recorded and shown as a failed-delivery warning in Settings. On logout the profile's subscriptions are removed on the server; on a later profile change the browser removes its old subscription and asks the previous profile's token before clearing the association, so a different user on the same browser does not receive the previous profile's notifications.
+
+`BACKGROUND_NOTIFICATIONS_VAPID_SUBJECT` should be a real contact URI. If `BACKGROUND_NOTIFICATIONS_VAPID_PUBLIC_KEY` and `BACKGROUND_NOTIFICATIONS_VAPID_PRIVATE_KEY` are not supplied, the first enabled start generates a P-256 VAPID key pair in `./app/data/background-notifications-vapid.json` with mode `0600` and reuses it. Back up `./app/data` together with the database; all browsers must re-enable background notifications if the key pair or database subscriptions are lost or rotated. To rotate the keys, stop the service, replace or delete the VAPID key file (or update both environment variables), start the service and have users remove and re-enable their devices; push services reject or invalidate subscriptions tied to the old key. Changing the subject does not require re-subscribing. No external account, message broker or cloud service is added: the server sends encrypted Web Push requests directly to the browser vendor's push endpoint.
+
+### Browser-local timestamps
+
+Open-scan creation times, the discard button's accessible label and scanner `Last validated` values are formatted in the viewing browser's configured time zone and locale using the browser's `Intl.DateTimeFormat` (including its 12/24-hour convention, daylight-saving rules, historical offsets and non-whole-hour time zones). Stored timestamps, ordering, API values, audit records and server-side scheduling remain unchanged. Date-only values are formatted as calendar dates without any time-zone shift. During server prerendering or if browser interop is unavailable, the UI shows a clearly labelled UTC fallback (for example `2026-12-27 00:11 UTC`) rather than mislabelling the server's local time. A browser time-zone or locale change becomes visible after reloading the page or relaunching the installed PWA; reconnect and reload never start scanner operations or uploads. Browsers without `Intl.DateTimeFormat` support keep the UTC fallback. Manual verification is recommended on a representative Android/mobile browser/PWA and a desktop browser.
 
 ## Deployment hardening
 
@@ -418,9 +445,9 @@ The supported self-hosted setup is a single Linux host, preferably Raspberry Pi 
 
 ### Configuration and secrets
 
-Use an ignored `.env` file or an external secret manager for deployer-controlled values. Never bake Paperless tokens, scanner identifiers or private URLs into an image. The deployment-wide Paperless settings use `PAPERLESS_URL` and `PAPERLESS_TOKEN`; authenticated profiles can store their own validated URL and encrypted token when overrides are enabled.
+Use an ignored `.env` file or an external secret manager for deployer-controlled values. Never bake Paperless tokens, scanner identifiers or private URLs into an image. The deployment-wide Paperless settings use `PAPERLESS_URL` and `PAPERLESS_TOKEN`; authenticated profiles can store their own validated URL and encrypted token when overrides are enabled. Optional background notifications use `BACKGROUND_NOTIFICATIONS_ENABLED`, `BACKGROUND_NOTIFICATIONS_VAPID_SUBJECT` and optionally the VAPID key pair; keep the private key and the generated key file out of Git, diagnostics and screenshots. Push subscription endpoints and keys stored in SQLite are equivalent to login credentials for notification delivery: back them up with the database and remove stale devices in Settings.
 
-`./app/data` contains SQLite configuration, selected scanner state, generated SANE configuration, profile defaults, and ASP.NET Core data-protection keys. `./app/temp` contains active scan sessions, source PNG pages, ordered working copies and generated PDFs. Back up `./app/data` while the container is stopped. Copy `./app/temp` only if you want to keep unfinished local scan artifacts; an in-progress scanner process itself can't be recovered after shutdown.
+`./app/data` contains SQLite configuration, selected scanner state, generated SANE configuration, profile defaults, ASP.NET Core data-protection keys, optional VAPID key material and, when enabled, background notification subscriptions. `./app/temp` contains active scan sessions, source PNG pages, ordered working copies and generated PDFs. Back up `./app/data` while the container is stopped. Copy `./app/temp` only if you want to keep unfinished local scan artifacts; an in-progress scanner process itself can't be recovered after shutdown.
 
 ```bash
 docker compose down
@@ -576,4 +603,4 @@ The MVP is implemented and usable, and Docker Hub images are published.
 - Core scanning, manual duplex, anonymous and OpenID Connect profiles, PDF creation, Paperless upload, split batches, resumable scan sessions and the installable PWA are on `master` with tests and CI.
 - Multi-architecture images are on [Docker Hub](https://hub.docker.com/r/floibach/document-management-scan-bridge) for `linux/amd64`, `linux/arm64` and `linux/arm/v7`, with `v0.1.0` and `latest` tags.
 - Scanner hardware verification is still limited to the HP Color Laser MFP 178/179; see [Supported devices](#supported-devices).
-- Open work is tracked in the [user stories](docs/user-stories/README.md). It includes parallel login providers, Paperless default tags for split documents, workflow reset after the final upload, runtime defaults, Docker Hub release hardening, browser-local timestamps, Android PWA background notifications ([US-043](docs/user-stories/043-pwa-background-notifications-on-android.md)) and the optional flatbed wake experiment.
+- Open work is tracked in the [user stories](docs/user-stories/README.md). Browser-local timestamps ([US-041](docs/user-stories/done/041-browser-local-date-and-time.md)) and Android PWA background notifications ([US-043](docs/user-stories/done/043-pwa-background-notifications-on-android.md)) are done; remaining items include parallel login providers, Paperless default tags for split documents, workflow reset after the final upload, runtime defaults, Docker Hub release hardening and the optional flatbed wake experiment.

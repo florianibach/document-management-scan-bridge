@@ -11,15 +11,35 @@ namespace PaperlessScanBridge.ComponentTests;
 public sealed class SettingsPageTests : BunitContext
 {
     private readonly BunitJSModuleInterop notifications;
+    private readonly BunitJSModuleInterop backgroundNotifications;
+    private readonly BunitJSModuleInterop browserTime;
     public SettingsPageTests()
     {
+        Services.AddSingleton(new BrandingOptions());
         Services.AddSingleton(new PaperlessOptions());
         Services.AddSingleton(new ScannerSetupOperationGate(TimeSpan.FromMinutes(1)));
         notifications = JSInterop.SetupModule("./scanNotifications.js");
         notifications.Setup<string>("getState").SetResult("disabled");
         notifications.Setup<string>("enable").SetResult("enabled");
         notifications.Setup<string>("disable").SetResult("disabled");
+        backgroundNotifications = JSInterop.SetupModule("./backgroundNotifications.js");
+        backgroundNotifications.Setup<string>("getState", _ => true).SetResult(BackgroundStateJson());
+        backgroundNotifications.Setup<string>("enable", _ => true).SetResult(BackgroundResultJson(BackgroundStateJson()));
+        backgroundNotifications.Setup<string>("disable", _ => true).SetResult(BackgroundResultJson(BackgroundStateJson()));
+        backgroundNotifications.Setup<string>("removeSubscription", _ => true).SetResult(BackgroundResultJson(BackgroundStateJson()));
+        browserTime = JSInterop.SetupModule("./browserTime.js");
+        browserTime.Setup<string>("format", _ => true).SetResult("Dec 27, 2026, 1:11 AM");
     }
+
+    private static string BackgroundStateJson(bool supported = false, string? supportReason = "unsupported", string permission = "unsupported",
+        bool serverReachable = true, bool enabledOnServer = false, bool available = false, string? profileToken = "profile-token",
+        string subscriptions = "[]", bool subscribed = false, string? currentSubscriptionId = null) =>
+        $$"""{"supported":{{(supported ? "true" : "false")}},"supportReason":{{Json(supportReason)}},"permission":"{{permission}}","serverReachable":{{(serverReachable ? "true" : "false")}},"serverError":null,"enabledOnServer":{{(enabledOnServer ? "true" : "false")}},"available":{{(available ? "true" : "false")}},"profileToken":{{Json(profileToken)}},"subscriptions":{{subscriptions}},"subscribed":{{(subscribed ? "true" : "false")}},"currentSubscriptionId":{{Json(currentSubscriptionId)}},"error":null}""";
+
+    private static string BackgroundResultJson(string stateJson, string? error = null) =>
+        $$"""{"state":{{stateJson}},"error":{{Json(error)}}}""";
+
+    private static string Json(string? value) => value is null ? "null" : System.Text.Json.JsonSerializer.Serialize(value);
     [Fact]
     public void AnonymousPaperlessEnvironmentValuesAreReadOnlyAndTokenIsNotExposed()
     {
@@ -287,6 +307,100 @@ public sealed class SettingsPageTests : BunitContext
 
         Assert.Single(page.FindAll("#profile-unsaved-banner"));
         Assert.Equal(2,page.FindAll("#default-tags option[selected]").Count);
+    }
+
+
+    [Theory]
+    [InlineData(false, "unsupported", "default", true, false, false, "This browser does not support Web Push background notifications")]
+    [InlineData(true, null, "denied", true, true, true, "Notifications are blocked by the browser")]
+    [InlineData(true, null, "default", true, false, false, "Background notifications are not enabled on this server")]
+    public void BackgroundNotificationsShowClearUnsupportedDeniedAndUnconfiguredStates(bool supported, string? reason, string permission,
+        bool reachable, bool enabled, bool available, string diagnostic)
+    {
+        backgroundNotifications.Setup<string>("getState", _ => true).SetResult(BackgroundStateJson(supported, reason, permission, reachable, enabled, available));
+        AddAnonymousServices();
+
+        var page = Render<Settings>();
+
+        page.WaitForAssertion(() => Assert.Contains(diagnostic, page.Markup));
+        if (!supported || !available || permission == "denied")
+        {
+            var enable = page.FindAll("button").Where(button => button.TextContent.Contains("Enable background notifications")).ToArray();
+            Assert.True(enable.Length == 0 || enable.Single().HasAttribute("disabled"));
+        }
+    }
+
+    [Fact]
+    public async Task EnablingBackgroundNotificationsUsesExplicitActionAndShowsSubscribedDevice()
+    {
+        var subscribed = BackgroundStateJson(true, null, "granted", true, true, true, "profile-token",
+            """[{"id":"sub-1","label":"Android Chrome","createdAt":"2026-12-27T00:11:00Z","lastDeliveryFailed":false}]""", true, "sub-1");
+        backgroundNotifications.Setup<string>("getState", _ => true).SetResult(BackgroundStateJson(true, null, "default", true, true, true));
+        backgroundNotifications.Setup<string>("enable", _ => true).SetResult(BackgroundResultJson(subscribed));
+        AddAnonymousServices();
+        var page = Render<Settings>();
+        page.WaitForAssertion(() => Assert.Contains("Enable background notifications", page.Markup));
+        Assert.DoesNotContain(backgroundNotifications.Invocations, invocation => invocation.Identifier == "enable");
+
+        await page.Find("#enable-background-notifications").ClickAsync(new());
+
+        Assert.Single(backgroundNotifications.Invocations, invocation => invocation.Identifier == "enable");
+        Assert.Contains("Background notifications are enabled on this device.", page.Find("#background-notification-status").TextContent);
+        Assert.Contains("Android Chrome", page.Markup);
+        Assert.Contains("This device", page.Markup);
+        Assert.Contains("Dec 27, 2026, 1:11 AM", page.Markup);
+        Assert.Contains("Disable background notifications on this device", page.Markup);
+        Assert.DoesNotContain(notifications.Invocations, invocation => invocation.Identifier == "enable");
+    }
+
+    [Fact]
+    public async Task BackgroundNotificationDeniedPermissionShowsActionableStateWithoutSubscribing()
+    {
+        backgroundNotifications.Setup<string>("getState", _ => true).SetResult(BackgroundStateJson(true, null, "default", true, true, true));
+        backgroundNotifications.Setup<string>("enable", _ => true).SetResult(BackgroundResultJson(BackgroundStateJson(true, null, "denied", true, true, true), "permission-denied"));
+        AddAnonymousServices();
+        var page = Render<Settings>();
+        page.WaitForAssertion(() => Assert.Contains("Enable background notifications", page.Markup));
+        await page.Find("#enable-background-notifications").ClickAsync(new());
+        Assert.Contains("Notifications are blocked by the browser", page.Find("#background-notification-status").TextContent);
+        Assert.Contains("Notifications are blocked by the browser", page.Markup);
+        Assert.True(page.Find("#enable-background-notifications").HasAttribute("disabled"));
+    }
+
+    [Fact]
+    public async Task SubscribedDevicesRequireConfirmationToRemoveAndShowDeliveryFailureState()
+    {
+        var state = BackgroundStateJson(true, null, "granted", true, true, true, "profile-token",
+            """[{"id":"sub-1","label":"Android Chrome","createdAt":"2026-12-27T00:11:00Z","lastDeliveryFailed":true}]""", true, "sub-1");
+        var removed = BackgroundStateJson(true, null, "granted", true, true, true, "profile-token", "[]", false, null);
+        backgroundNotifications.Setup<string>("getState", _ => true).SetResult(state);
+        backgroundNotifications.Setup<string>("removeSubscription", _ => true).SetResult(BackgroundResultJson(removed));
+        AddAnonymousServices();
+        var page = Render<Settings>();
+        page.WaitForAssertion(() => Assert.Contains("The last notification could not be delivered", page.Markup));
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Remove device")).ClickAsync(new());
+        Assert.Contains("Confirm remove", page.Markup);
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Confirm remove")).ClickAsync(new());
+        Assert.Single(backgroundNotifications.Invocations, invocation => invocation.Identifier == "removeSubscription" && invocation.Arguments[0]?.ToString() == "sub-1");
+        Assert.Contains("The subscribed device was removed.", page.Find("#background-notification-status").TextContent);
+        Assert.DoesNotContain("Android Chrome", page.Markup);
+    }
+
+    [Fact]
+    public async Task DisablingBackgroundNotificationsUnsubscribesCurrentDevice()
+    {
+        var state = BackgroundStateJson(true, null, "granted", true, true, true, "profile-token",
+            """[{"id":"sub-1","label":"Android Chrome","createdAt":"2026-12-27T00:11:00Z","lastDeliveryFailed":false}]""", true, "sub-1");
+        var disabled = BackgroundStateJson(true, null, "granted", true, true, true, "profile-token", "[]", false, null);
+        backgroundNotifications.Setup<string>("getState", _ => true).SetResult(state);
+        backgroundNotifications.Setup<string>("disable", _ => true).SetResult(BackgroundResultJson(disabled));
+        AddAnonymousServices();
+        var page = Render<Settings>();
+        page.WaitForAssertion(() => Assert.Contains("Disable background notifications on this device", page.Markup));
+        await page.Find("#disable-background-notifications").ClickAsync(new());
+        Assert.Single(backgroundNotifications.Invocations, invocation => invocation.Identifier == "disable");
+        Assert.Contains("Background notifications are disabled on this device.", page.Find("#background-notification-status").TextContent);
+        Assert.DoesNotContain("Android Chrome", page.Markup);
     }
 
     private void AddAnonymousServices()

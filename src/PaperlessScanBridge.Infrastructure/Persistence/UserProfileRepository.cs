@@ -30,6 +30,8 @@ public sealed class UserProfileRepository(IDbContextFactory<BridgeDbContext> fac
         await context.ProfileDefaults.Where(x => x.ProfileId == profileId).ExecuteDeleteAsync(cancellationToken);
         await context.ProfileServiceConfigurations.Where(x => x.ProfileId == profileId).ExecuteDeleteAsync(cancellationToken);
         await context.ScanSessionOwners.Where(x => x.ProfileId == profileId).ExecuteDeleteAsync(cancellationToken);
+        await context.PushSubscriptions.Where(x => x.ProfileId == profileId).ExecuteDeleteAsync(cancellationToken);
+        await context.BackgroundNotificationDeliveries.Where(x => x.ProfileId == profileId).ExecuteDeleteAsync(cancellationToken);
         await context.UserProfiles.Where(x => x.Id == profileId).ExecuteDeleteAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
     }
