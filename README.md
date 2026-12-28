@@ -155,7 +155,7 @@ So far, one device has been tested by a user. Compatibility depends on firmware,
 
 | Device | Tested connection | Details |
 | --- | --- | --- |
-| HP Color Laser MFP 178/179 (exact variant not confirmed) | Network eSCL/AirScan via sane-airscan | [Test results and sleep-mode workaround](docs/supported-devices/hp-color-laser-mfp-178-179.md) |
+| HP Color Laser MFP 178/179 (exact variant not confirmed) | Network eSCL/AirScan via sane-airscan | [Test results, FAQ and workarounds](docs/supported-devices/hp-color-laser-mfp-178-179.md) |
 
 A device that isn't listed may still work; it just hasn't been verified by this project. It needs an eSCL/AirScan endpoint advertised through DNS-SD/mDNS, reachable from the Scan Bridge host, and an input source supported by the installed sane-airscan backend. The advertised capabilities also have to pass Scan Bridge's validation. Whether scanning, feeder and duplex actually work depends on the device and has to be tested. The setup workflow does not support WSD-only or USB-only discovery.
 
