@@ -13,7 +13,7 @@ public interface IPaperlessClient
     Task<PaperlessResult> UploadAsync(PaperlessUploadRequest request, IProgress<int>? progress = null, CancellationToken cancellationToken = default);
 }
 
-public enum PaperlessUploadState { Idle, Uploading, Accepted, Failed, Cancelled }
+public enum PaperlessUploadState { Idle, Uploading, Accepted, Skipped, Failed, Cancelled }
 public sealed record PaperlessUploadSnapshot(Guid SessionId, PaperlessUploadState State, int ProgressPercent, string Message, string? TaskId = null, PaperlessFailure Failure = PaperlessFailure.None, string? DiagnosticId = null)
 { public bool IsActive => State == PaperlessUploadState.Uploading; }
 
@@ -23,6 +23,7 @@ public interface IPaperlessUploadWorkflow
     event Action? Changed;
     Task UploadAsync(PaperlessUploadRequest request, CancellationToken cancellationToken = default);
     Task CancelAsync();
+    void Skip(Guid sessionId);
     void DismissError();
 }
 
@@ -34,7 +35,7 @@ public sealed class PaperlessUploadWorkflow(IPaperlessClient client) : IPaperles
 
     public async Task UploadAsync(PaperlessUploadRequest request, CancellationToken cancellationToken = default)
     {
-        if (active is not null || Current is { State: PaperlessUploadState.Accepted, SessionId: var id } && id == request.SessionId) return;
+        if (active is not null || Current is { State: PaperlessUploadState.Accepted or PaperlessUploadState.Skipped, SessionId: var id } && id == request.SessionId) return;
         active = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         Set(new(request.SessionId, PaperlessUploadState.Uploading, 0, "Upload wird vorbereitet …"));
         try
@@ -53,6 +54,11 @@ public sealed class PaperlessUploadWorkflow(IPaperlessClient client) : IPaperles
     }
 
     public Task CancelAsync() { active?.Cancel(); return Task.CompletedTask; }
+    public void Skip(Guid sessionId)
+    {
+        if (active is not null || Current is { State: PaperlessUploadState.Accepted } accepted && accepted.SessionId == sessionId) return;
+        Set(new(sessionId, PaperlessUploadState.Skipped, 0, "Upload skipped. The PDF remains available for download."));
+    }
     public void DismissError() { if (Current?.State == PaperlessUploadState.Failed) { Current = null; Changed?.Invoke(); } }
     private void Set(PaperlessUploadSnapshot value) { Current = value; Changed?.Invoke(); }
     public void Dispose() => active?.Dispose();

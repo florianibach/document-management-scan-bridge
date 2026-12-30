@@ -101,7 +101,7 @@ public sealed class ScanSessions(IDbContextFactory<BridgeDbContext> database, IS
         var batch = row.SnapshotJson is not null ? Read(row).Batch : legacyBatches is null
             ? null : await legacyBatches.LoadAsync(sessionId, row.ProfileId, token);
         return batch?.Documents.Any(d => d.Id == documentId &&
-            d.State is BatchDocumentState.Ready or BatchDocumentState.Uploaded or BatchDocumentState.Uploading or BatchDocumentState.UploadOutcomeUnknown or BatchDocumentState.Failed) == true;
+            d.State is BatchDocumentState.Ready or BatchDocumentState.Uploaded or BatchDocumentState.Skipped or BatchDocumentState.Uploading or BatchDocumentState.UploadOutcomeUnknown or BatchDocumentState.Failed) == true;
     }
 
     private ScanSession Attach(UserProfile profile, Guid id, SavedScan saved, bool restoring)

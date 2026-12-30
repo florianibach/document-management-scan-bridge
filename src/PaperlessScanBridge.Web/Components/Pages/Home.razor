@@ -228,11 +228,11 @@ else if (CurrentWorkflowStep == "Prepare")
     {
      <section class="batch-summary mt-4" aria-labelledby="batch-title">
       <h3 id="batch-title" class="h4">@batch.Documents.Count documents from @batch.PageCount pages</h3>
-      <p aria-live="polite">@batch.CompletedCount sent · @(batch.Documents.Count - batch.CompletedCount) remaining. Each document will proceed through Review, PDF, and Send.</p>
+      <p aria-live="polite">@batch.UploadedCount sent@(batch.SkippedCount > 0 ? $" · {batch.SkippedCount} skipped" : "") · @(batch.Documents.Count - batch.CompletedCount) remaining. Each document will proceed through Review, PDF, and Send.</p>
       @foreach (var document in batch.Documents)
       {
        <article class="card mb-3 batch-document"><div class="card-body">
-        <h4 class="h5">Document @document.Number · @document.Pages.Count page(s) @if (document.State == BatchDocumentState.Uploaded) { <span class="badge text-bg-success">Sent</span> }</h4>
+        <h4 class="h5">Document @document.Number · @document.Pages.Count page(s) @if (document.State == BatchDocumentState.Uploaded) { <span class="badge text-bg-success">Sent</span> } else if (document.State == BatchDocumentState.Skipped) { <span class="badge text-bg-secondary">Skipped</span> }</h4>
         <p class="mb-0">Pages @string.Join(", ", document.Pages.Select(page => page.Number))</p>
        </div></article>
       }
@@ -298,6 +298,16 @@ else if (CurrentWorkflowStep == "PDF" && PdfWorkflow.Current is { } currentPdf)
     </ChildContent>
    </AppStateCard>
   }
+  else if (batchSend.State == BatchDocumentState.Skipped)
+  {
+   <AppStateCard Kind="empty" Title="Upload skipped" Message="@(batchSend.Message ?? "This document was not sent to Paperless. The PDF remains available for download.")">
+    <ChildContent>
+     <a class="btn btn-outline-success w-100" href="@BatchPdfUrl(PageEditor.Current!.SessionId, batchSend.Id)">Download PDF</a>
+     @if (NextBatchDocument is not null) { <button class="btn btn-primary btn-lg w-100 mt-2" @onclick="ContinueNextBatchDocument">Review next document (@NextBatchDocument.Number of @ActiveBatchDocumentCount)</button> }
+     else { <button class="btn btn-primary btn-lg w-100 mt-2" @onclick="StartNewDocument">Finish batch and scan another</button> }
+    </ChildContent>
+   </AppStateCard>
+  }
   else
   {
    <a class="btn btn-outline-success btn-lg w-100" href="@BatchPdfUrl(PageEditor.Current!.SessionId, batchSend.Id)">Download PDF</a>
@@ -322,6 +332,20 @@ else if (CurrentWorkflowStep == "PDF" && PdfWorkflow.Current is { } currentPdf)
    }
    else if (batchSend.State == BatchDocumentState.UploadOutcomeUnknown) { <div class="alert alert-warning mt-3" role="alert"><strong>Upload outcome unknown.</strong> @batchSend.Message @if (PaperlessHomeUrl is not null) { <a href="@PaperlessHomeUrl" target="_blank" rel="noopener noreferrer">Open Paperless</a> }</div> }
    else if (!string.IsNullOrWhiteSpace(batchSend.Message)) { <div class="alert alert-info mt-3">@batchSend.Message</div> }
+   @if (batchSend.State is BatchDocumentState.Ready or BatchDocumentState.Failed)
+   {
+    @if (skipCandidate == batchSend.Id)
+    {
+     <div class="alert alert-warning mt-3" role="alert">
+      <strong>Skip upload for document @batchSend.Number?</strong> This document will not be sent to Paperless. The PDF remains available to download in this scan session.
+      <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-warning" @onclick="() => SkipBatchAsync(batchSend.Id)">Confirm skip upload</button><button class="btn btn-outline-secondary" @onclick="() => skipCandidate = null">Cancel</button></div>
+     </div>
+    }
+    else
+    {
+     <button class="btn btn-outline-secondary btn-lg w-100 mt-2" @onclick="() => skipCandidate = batchSend.Id">Skip upload</button>
+    }
+   }
    <button class="btn btn-outline-secondary btn-lg w-100 mt-2" @onclick="ShowBatchReview">Back to review</button>
   }
  </div></section>
@@ -341,6 +365,15 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
      </div>
      <button class="btn btn-primary btn-lg w-100" @onclick="StartNewDocument">New document</button>
      @if (PaperlessHomeUrl is not null) { <a class="btn btn-outline-primary btn-lg w-100 mt-2" href="@PaperlessHomeUrl" target="_blank" rel="noopener noreferrer">Open Paperless</a> }
+     <a class="btn btn-outline-success w-100 mt-2" href="@PdfUrl(completedPdf.SessionId)">Download PDF</a>
+    </ChildContent>
+   </AppStateCard>
+  }
+  else if (UploadWorkflow.Current is { State: PaperlessUploadState.Skipped } skippedUpload && skippedUpload.SessionId == completedPdf.SessionId)
+  {
+   <AppStateCard Kind="empty" Title="Upload skipped" Message="@skippedUpload.Message">
+    <ChildContent>
+     <button class="btn btn-primary btn-lg w-100" @onclick="StartNewDocument">New document</button>
      <a class="btn btn-outline-success w-100 mt-2" href="@PdfUrl(completedPdf.SessionId)">Download PDF</a>
     </ChildContent>
    </AppStateCard>
@@ -368,6 +401,20 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
   @if (UploadWorkflow.Current is { State: PaperlessUploadState.Failed } upload)
   { <div class="alert alert-danger mt-3 paperless-operation-error" role="alert" aria-live="assertive"><strong>The document was not sent.</strong> @upload.Message @if (!string.IsNullOrWhiteSpace(upload.DiagnosticId)) { <div class="mt-2">Diagnostic ID: <code>@upload.DiagnosticId</code></div> }<div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-danger" @onclick="() => UploadAsync(completedPdf.SessionId)">Retry send</button>@if (NeedsPaperlessSettings(upload.Failure)) { <a class="btn btn-outline-danger" href="/settings#paperless-connection">Open Paperless settings</a> }<button class="btn btn-outline-secondary" @onclick="UploadWorkflow.DismissError">Dismiss</button></div></div> }
   else if (UploadWorkflow.Current is { } uploadStatus) { <div class="alert @(uploadStatus.State == PaperlessUploadState.Accepted ? "alert-success" : "alert-info") mt-3" role="status">@uploadStatus.Message</div> }
+  @if (UploadWorkflow.Current?.IsActive != true)
+  {
+   @if (skipCandidate == completedPdf.SessionId)
+   {
+    <div class="alert alert-warning mt-3" role="alert">
+     <strong>Skip upload?</strong> This document will not be sent to Paperless. The PDF remains available to download in this scan session.
+     <div class="d-flex flex-wrap gap-2 mt-3"><button class="btn btn-warning" @onclick="() => ConfirmLegacySkip(completedPdf.SessionId)">Confirm skip upload</button><button class="btn btn-outline-secondary" @onclick="() => skipCandidate = null">Cancel</button></div>
+    </div>
+   }
+   else
+   {
+    <button class="btn btn-outline-secondary btn-lg w-100 mt-2" @onclick="() => skipCandidate = completedPdf.SessionId">Skip upload</button>
+   }
+  }
   <button class="btn btn-outline-secondary btn-lg w-100 mt-3" @onclick="ShowReview">Back to review</button>
   @if (UploadWorkflow.Current?.IsActive == true) { <button class="btn btn-outline-danger btn-lg w-100 mt-2" @onclick="UploadWorkflow.CancelAsync">Send abbrechen</button> }
   }
@@ -405,7 +452,7 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
     private string? displayedStep;
     private Guid? activeBatchDocumentId;
     private BatchDocument? ActiveBatchDocument => activeBatchDocumentId is { } id ? BatchWorkflow.Current?.Documents.FirstOrDefault(document => document.Id == id) : null;
-    private BatchDocument? NextBatchDocument => BatchWorkflow.Current?.Documents.FirstOrDefault(document => document.State != BatchDocumentState.Uploaded && document.Id != activeBatchDocumentId);
+    private BatchDocument? NextBatchDocument => BatchWorkflow.Current?.Documents.FirstOrDefault(document => document.State is not (BatchDocumentState.Uploaded or BatchDocumentState.Skipped) && document.Id != activeBatchDocumentId);
     private int ActiveBatchDocumentCount => BatchWorkflow.Current?.Documents.Count ?? 1;
     private int ActiveBatchDocumentNumber => ActiveBatchDocument?.Number ?? NextBatchDocument?.Number ?? 1;
     private IReadOnlyList<EditablePage> VisibleReviewPages => ActiveBatchDocument?.Pages ?? PageEditor.Current?.Pages ?? [];
@@ -413,6 +460,7 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
     private string CurrentWorkflowStep => displayedStep ?? (IsScanning || DuplexWorkflow.Current?.IsActive == true ? "Scan" : RelevantPdf?.State == PdfCreationState.Completed ? "Send" : RelevantPdf is not null ? "PDF" : PageEditor.Current is not null || ScanWorkflow.Current?.State == ScanJobState.Completed || DuplexWorkflow.Current?.State == ManualDuplexState.Completed ? "Review" : "Prepare");
     private bool finalBackIsBlank;
     private Guid? deleteCandidate;
+    private Guid? skipCandidate;
     private Guid? loadedPreviewSession;
     private IJSObjectReference? notificationModule;
     private PaperlessMetadata? paperlessMetadata;
@@ -512,7 +560,7 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
     });
     private void SelectOutstandingDocument()
     {
-        var outstanding = BatchWorkflow.Current?.Documents.FirstOrDefault(d => d.State != BatchDocumentState.Uploaded);
+        var outstanding = BatchWorkflow.Current?.Documents.FirstOrDefault(d => d.State is not (BatchDocumentState.Uploaded or BatchDocumentState.Skipped));
         if (outstanding is null) return;
         var send = outstanding.State is BatchDocumentState.Ready or BatchDocumentState.UploadOutcomeUnknown or BatchDocumentState.Uploading;
         if (send || BatchWorkflow.Current!.CompletedCount > 0)
@@ -584,7 +632,7 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
         if (session is not null && IsProtectedDocument(document)) throw new InvalidOperationException("This document cannot be edited after submission.");
         return BatchWorkflow.SetMetadataAsync(id, change(document.Metadata));
     });
-    private static bool IsProtectedDocument(BatchDocument d) => d.State is BatchDocumentState.Uploaded or BatchDocumentState.Uploading or BatchDocumentState.UploadOutcomeUnknown;
+    private static bool IsProtectedDocument(BatchDocument d) => d.State is BatchDocumentState.Uploaded or BatchDocumentState.Skipped or BatchDocumentState.Uploading or BatchDocumentState.UploadOutcomeUnknown;
     private void BeginBatchDocuments()
     {
         activeBatchDocumentId = NextBatchDocument?.Id ?? BatchWorkflow.Current?.Documents.FirstOrDefault()?.Id;
@@ -592,19 +640,28 @@ else if (CurrentWorkflowStep == "Send" && PdfWorkflow.Current is { State: PdfCre
     }
     private Task CreateBatchPdfAsync(Guid documentId) => EditAsync(async () =>
     { activeBatchDocumentId = documentId; displayedStep = "PDF"; await BatchWorkflow.CreatePdfAsync(documentId); });
-    private void ShowBatchReview() => displayedStep = "Review";
+    private void ShowBatchReview() { displayedStep = "Review"; skipCandidate = null; }
     private void ShowBatchSend() => displayedStep = "Send";
-    private void ContinueNextBatchDocument() { activeBatchDocumentId = NextBatchDocument?.Id; displayedStep = "Review"; paperlessMessage = null; }
+    private void ContinueNextBatchDocument() { activeBatchDocumentId = NextBatchDocument?.Id; displayedStep = "Review"; paperlessMessage = null; skipCandidate = null; }
     private async Task UploadBatchAsync(Guid documentId)
     {
         if (paperlessMetadata is null) await LoadPaperlessAsync();
         if (!paperlessError) await EditAsync(async () => { displayedStep = "Send"; await BatchWorkflow.UploadAsync(documentId); });
     }
+    private async Task SkipBatchAsync(Guid documentId)
+    {
+        await EditAsync(async () => { await BatchWorkflow.SkipAsync(documentId); skipCandidate = null; });
+    }
+    private void ConfirmLegacySkip(Guid sessionId)
+    {
+        UploadWorkflow.Skip(sessionId);
+        skipCandidate = null;
+    }
     private async Task CreatePdfAsync() { displayedStep = null; if (PageEditor.Current is { } session) await PdfWorkflow.CreateAsync(session); }
     private Task CancelPdfAsync() => PdfWorkflow.CancelAsync();
     private void ShowReview() => displayedStep = "Review";
     private void ShowPreparation() { if (session is not null) Navigation.NavigateTo("/", forceLoad: true); else displayedStep = "Prepare"; }
-    private void StartNewDocument() { if (session is not null) { ShowPreparation(); return; } displayedStep = "Prepare"; activeBatchDocumentId = null; paperlessMetadata = null; paperlessMessage = null; }
+    private void StartNewDocument() { if (session is not null) { ShowPreparation(); return; } displayedStep = "Prepare"; activeBatchDocumentId = null; paperlessMetadata = null; paperlessMessage = null; skipCandidate = null; }
     private Task CancelActiveScanAsync() => ScanWorkflow.Current?.IsActive == true ? CancelScanAsync() : CancelDuplexAsync();
     private string PdfStatusLabel => PdfWorkflow.Current?.State switch { PdfCreationState.Completed => "Ready", PdfCreationState.Cancelled => "Cancelled", PdfCreationState.Failed => "Failed", _ => "Running" };
     private string PdfStatusClass => PdfWorkflow.Current?.State switch { PdfCreationState.Completed => "alert-success", PdfCreationState.Cancelled => "alert-warning", PdfCreationState.Failed => "alert-danger", _ => "alert-info" };

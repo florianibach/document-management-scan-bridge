@@ -104,6 +104,31 @@ public sealed class ScanSessionRecoveryTests
     }
 
     [Fact]
+    public async Task SkippedDocumentCompletesSessionWithoutCallingPaperlessAndRemainsDownloadable()
+    {
+        using var fixture = new Fixture();
+        using var server = fixture.NewServer();
+        var id = await server.StartAsync(fixture.Owner, Fixture.Settings, false);
+        fixture.Scanner.Release.TrySetResult();
+        await WaitUntilAsync(() => server.List(fixture.Owner).Single().Status.Contains("Scan abgeschlossen"));
+        var session = server.Open(fixture.Owner, id)!;
+        await session.EnsureReviewAsync();
+        var document = session.Batch.Current!.Documents.Single().Id;
+        Assert.True(await session.ExecuteAsync(session.Revision, async () =>
+        {
+            await session.Batch.CreatePdfAsync(document);
+            await session.Batch.SkipAsync(document);
+        }));
+        Assert.Equal(BatchDocumentState.Skipped, session.Batch.Current!.Documents.Single().State);
+        Assert.Equal(0, fixture.Upload.Calls);
+        Assert.Empty(server.List(fixture.Owner));
+        Assert.True(await server.ContainsDocumentAsync(id, document, CancellationToken.None));
+        using var restarted = fixture.NewServer();
+        restarted.RecoverInterruptedJobs();
+        Assert.Null(restarted.Open(fixture.Owner, id));
+    }
+
+    [Fact]
     public async Task ElapsedWarningDoesNotRequireContinue()
     {
         using var fixture = new Fixture();

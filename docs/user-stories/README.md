@@ -48,5 +48,6 @@ The stories below form the planned MVP roadmap. Implement them in order unless n
 | [US-042](042-harden-docker-hub-release-immutability-and-recovery.md) | Harden Docker Hub release immutability and recovery | Published release tags are protected against overwrites and interrupted publications recover safely |
 | [US-043](done/043-pwa-background-notifications-on-android.md) | PWA notifications on Android while the app is closed (done) | Scan notifications reach an installed Android PWA even when it is closed or in the background |
 | [US-044](044-deterministic-http-scanner-identification.md) | Deterministic HTTP scanner identification | A scanner that does not answer mDNS can be identified and saved from its network address using eSCL metadata |
+| [US-045](045-skip-paperless-upload.md) | Skip Paperless upload for a document | A scanned document can be finished and kept as a PDF without uploading it to Paperless-ngx |
 
 Every story is subject to the shared [Definition of Done](../definition-of-done.md). Explicitly deferred items are not implied by an acceptance criterion.
