@@ -3,7 +3,7 @@ using PaperlessScanBridge.Application.Scanning;
 
 namespace PaperlessScanBridge.Application.Documents;
 
-public enum BatchDocumentState { Pending, CreatingPdf, Ready, Uploading, Uploaded, Failed, UploadOutcomeUnknown }
+public enum BatchDocumentState { Pending, CreatingPdf, Ready, Uploading, Uploaded, Skipped, Failed, UploadOutcomeUnknown }
 
 public sealed record BatchDocumentMetadata(string? Title = null, int? CorrespondentId = null,
     int? DocumentTypeId = null, IReadOnlyList<int>? TagIds = null)
@@ -20,7 +20,9 @@ public sealed record ScanBatchSnapshot(Guid SessionId, IReadOnlyList<int> SplitP
     IReadOnlyList<BatchDocument> Documents)
 {
     public int PageCount => Documents.Sum(document => document.Pages.Count);
-    public int CompletedCount => Documents.Count(document => document.State == BatchDocumentState.Uploaded);
+    public int UploadedCount => Documents.Count(document => document.State == BatchDocumentState.Uploaded);
+    public int SkippedCount => Documents.Count(document => document.State == BatchDocumentState.Skipped);
+    public int CompletedCount => UploadedCount + SkippedCount;
 }
 
 public interface IScanBatchStore
@@ -44,6 +46,7 @@ public interface IScanBatchWorkflow
     Task SetMetadataAsync(Guid documentId, BatchDocumentMetadata metadata, CancellationToken token = default);
     Task CreatePdfAsync(Guid documentId, CancellationToken token = default);
     Task UploadAsync(Guid documentId, CancellationToken token = default);
+    Task SkipAsync(Guid documentId, CancellationToken token = default);
     Task DismissUploadErrorAsync(Guid documentId, CancellationToken token = default);
 }
 
@@ -94,7 +97,7 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
     public async Task CreatePdfAsync(Guid documentId, CancellationToken token = default)
     {
         var document = Find(documentId);
-        if (document.State is BatchDocumentState.Uploaded or BatchDocumentState.UploadOutcomeUnknown or BatchDocumentState.Uploading) return;
+        if (document.State is BatchDocumentState.Uploaded or BatchDocumentState.Skipped or BatchDocumentState.UploadOutcomeUnknown or BatchDocumentState.Uploading) return;
         await SetStateAsync(documentId, BatchDocumentState.CreatingPdf, "Creating PDF …", token);
         try { await processor.CreatePdfAsync(Current!.SessionId, Find(documentId), token); await SetStateAsync(documentId, BatchDocumentState.Ready, "PDF ready.", token); }
         catch (OperationCanceledException) { await SetStateAsync(documentId, BatchDocumentState.Failed, "PDF creation cancelled; retry is available.", CancellationToken.None); }
@@ -107,7 +110,7 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
         try
         {
         var document = Find(documentId);
-            if (document.State is BatchDocumentState.Uploaded or BatchDocumentState.UploadOutcomeUnknown or BatchDocumentState.Uploading) return;
+            if (document.State is BatchDocumentState.Uploaded or BatchDocumentState.Skipped or BatchDocumentState.UploadOutcomeUnknown or BatchDocumentState.Uploading) return;
         if (document.State != BatchDocumentState.Ready) await CreatePdfAsync(documentId, token);
         document = Find(documentId); if (document.State != BatchDocumentState.Ready) return;
         await SetStateAsync(documentId, BatchDocumentState.Uploading, "Uploading …", token);
@@ -118,6 +121,18 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
             await MutateAsync(documentId, value => value with { State = result.Succeeded ? BatchDocumentState.Uploaded : uncertain ? BatchDocumentState.UploadOutcomeUnknown : BatchDocumentState.Failed, Message = uncertain ? UnknownUploadMessage : result.Message, TaskId = result.TaskId, Failure = result.Failure, DiagnosticId = result.DiagnosticId }, CancellationToken.None);
         }
         catch (Exception) { await SetStateAsync(documentId, BatchDocumentState.UploadOutcomeUnknown, UnknownUploadMessage, CancellationToken.None); }
+        }
+        finally { uploadMutex.Release(); }
+    }
+
+    public async Task SkipAsync(Guid documentId, CancellationToken token = default)
+    {
+        if (!await uploadMutex.WaitAsync(0, token)) return;
+        try
+        {
+            var document = Find(documentId);
+            if (document.State is not (BatchDocumentState.Ready or BatchDocumentState.Failed)) return;
+            await SetStateAsync(documentId, BatchDocumentState.Skipped, "Upload skipped. The PDF remains available for download in this scan session.", token);
         }
         finally { uploadMutex.Release(); }
     }
@@ -187,7 +202,7 @@ public sealed class ScanBatchWorkflow(IScanBatchStore store, IScanBatchProcessor
             documents.Add(old is null ? new(Guid.NewGuid(), i + 1, part, new()) : old with
             {
                 Number = i + 1, Pages = part,
-                State = old.State == BatchDocumentState.Ready && !old.Pages.SequenceEqual(part) ? BatchDocumentState.Pending : old.State
+                State = (old.State is BatchDocumentState.Ready or BatchDocumentState.Skipped) && !old.Pages.SequenceEqual(part) ? BatchDocumentState.Pending : old.State
             });
         }
         return new(sessionId, splits, documents);

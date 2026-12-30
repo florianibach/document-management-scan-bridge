@@ -39,6 +39,23 @@ public sealed class PaperlessUploadWorkflowTests
         await workflow.UploadAsync(new(Guid.NewGuid(), null, null, null, [])); workflow.DismissError(); Assert.Null(workflow.Current);
     }
 
+    [Fact]
+    public async Task SkippedSessionDoesNotUploadAndAcceptedUploadCannotBeSkipped()
+    {
+        var client = new ClientStub(); using var workflow = new PaperlessUploadWorkflow(client);
+        var request = new PaperlessUploadRequest(Guid.NewGuid(), null, null, null, []);
+        workflow.Skip(request.SessionId);
+        Assert.Equal(PaperlessUploadState.Skipped, workflow.Current!.State);
+        await workflow.UploadAsync(request);
+        Assert.Equal(0, client.Calls);
+        Assert.Equal(PaperlessUploadState.Skipped, workflow.Current.State);
+        var acceptedRequest = new PaperlessUploadRequest(Guid.NewGuid(), null, null, null, []);
+        await workflow.UploadAsync(acceptedRequest);
+        workflow.Skip(acceptedRequest.SessionId);
+        Assert.Equal(PaperlessUploadState.Accepted, workflow.Current!.State);
+        Assert.Equal(1, client.Calls);
+    }
+
     private sealed class ClientStub(PaperlessResult? result = null) : IPaperlessClient
     {
         public int Calls { get; private set; }

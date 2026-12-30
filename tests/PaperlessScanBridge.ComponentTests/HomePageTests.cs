@@ -294,6 +294,59 @@ public sealed class HomePageTests : BunitContext
     }
 
     [Fact]
+    public async Task SendStepCanSkipUploadAfterConfirmationAndContinueWithNextDocument()
+    {
+        var paperless = new PaperlessStub();
+        var editor = new PageEditorStub(new(Guid.NewGuid(),
+            [new(Guid.NewGuid(), 1, "page-1.png", 0, true, null), new(Guid.NewGuid(), 2, "page-2.png", 0, true, null)]));
+        AddServices(new DiscoveryStub(new([], [])), editor: editor, paperless: paperless);
+        var page = Render<Home>();
+        await page.Find(".split-control").ClickAsync(new());
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Continue with document 1")).ClickAsync(new());
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Continue to PDF")).ClickAsync(new());
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Continue to Send")).ClickAsync(new());
+
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Skip upload")).ClickAsync(new());
+        Assert.Contains("Skip upload for document 1?", page.Markup);
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Confirm skip upload")).ClickAsync(new());
+        page.WaitForAssertion(() => Assert.Contains("Upload skipped", page.Markup));
+        Assert.Contains("Review next document (2 of 2)", page.Markup);
+        Assert.Equal(0, paperless.UploadCalls);
+
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Review next document")).ClickAsync(new());
+        Assert.Contains("Review document 2 of 2", page.Markup);
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Continue to PDF")).ClickAsync(new());
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Continue to Send")).ClickAsync(new());
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Skip upload")).ClickAsync(new());
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Confirm skip upload")).ClickAsync(new());
+        page.WaitForAssertion(() => Assert.Contains("Finish batch and scan another", page.Markup));
+        Assert.Equal(0, paperless.UploadCalls);
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Finish batch and scan another")).ClickAsync(new());
+        Assert.Contains("Start simplex scan", page.Markup);
+    }
+
+    [Fact]
+    public async Task SkipUploadRemainsAvailableWhenPaperlessMetadataCannotBeLoaded()
+    {
+        var editor = new PageEditorStub(new(Guid.NewGuid(), [new(Guid.NewGuid(), 1, "page.png", 0, true, null)]));
+        var failure = new PaperlessResult(false, "The effective Paperless API token is missing.", PaperlessFailure.Configuration, DiagnosticId: "CFG123");
+        var paperless = new PaperlessStub(metadataResult: (failure, null));
+        AddServices(new DiscoveryStub(new([], [])), editor: editor, paperless: paperless);
+        var page = Render<Home>();
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Continue with document")).ClickAsync(new());
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Continue to PDF")).ClickAsync(new());
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Continue to Send")).ClickAsync(new());
+        await page.Find("button.btn-outline-primary").ClickAsync(new());
+        page.WaitForAssertion(() => Assert.Contains("Metadata for document 1 could not be loaded", page.Markup));
+
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Skip upload")).ClickAsync(new());
+        await page.FindAll("button").Single(button => button.TextContent.Contains("Confirm skip upload")).ClickAsync(new());
+        page.WaitForAssertion(() => Assert.Contains("Upload skipped", page.Markup));
+        Assert.DoesNotContain(page.FindAll("button"), button => button.TextContent.Contains("Send to Paperless"));
+        Assert.Equal(0, paperless.UploadCalls);
+    }
+
+    [Fact]
     public async Task FinalDocumentReviewUsesRegularPageColumnsWithoutSplitSlots()
     {
         var editor = new PageEditorStub(new(Guid.NewGuid(),

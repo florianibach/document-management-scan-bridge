@@ -109,6 +109,59 @@ public sealed class ScanBatchWorkflowTests
         Assert.Equal(BatchDocumentState.Uploaded, workflow.Current!.Documents[0].State);
     }
 
+    [Fact]
+    public async Task SkipMarksDocumentCompleteWithoutUploadingAndKeepsRemainingDocumentsAvailable()
+    {
+        var processor = new Processor(); var workflow = new ScanBatchWorkflow(new Store(), processor); var pages = Pages(2);
+        await workflow.LoadAsync(new(Guid.NewGuid(), pages), "owner"); await workflow.ToggleSplitAfterAsync(pages[0].Id);
+        var first = workflow.Current!.Documents[0]; var second = workflow.Current.Documents[1];
+        await workflow.CreatePdfAsync(first.Id);
+        await workflow.SkipAsync(first.Id);
+        await workflow.SkipAsync(first.Id);
+        await workflow.UploadAsync(first.Id);
+        Assert.Equal(BatchDocumentState.Skipped, workflow.Current.Documents[0].State);
+        Assert.Equal(1, workflow.Current.SkippedCount);
+        Assert.Equal(0, workflow.Current.UploadedCount);
+        Assert.Equal(1, workflow.Current.CompletedCount);
+        Assert.Equal(0, processor.UploadCalls);
+        await workflow.UploadAsync(second.Id);
+        Assert.Equal(BatchDocumentState.Uploaded, workflow.Current.Documents[1].State);
+        Assert.Equal(2, workflow.Current.CompletedCount);
+        Assert.Equal(1, processor.UploadCalls);
+    }
+
+    [Fact]
+    public async Task SkippedStateSurvivesReloadButIsInvalidatedWhenPagesChange()
+    {
+        var store = new Store(); var session = Guid.NewGuid(); var pages = Pages(2);
+        var workflow = new ScanBatchWorkflow(store, new Processor());
+        await workflow.LoadAsync(new(session, pages), "owner");
+        var id = workflow.Current!.Documents[0].Id;
+        await workflow.CreatePdfAsync(id); await workflow.SkipAsync(id);
+        var reloaded = new ScanBatchWorkflow(store, new Processor());
+        await reloaded.LoadAsync(new(session, pages), "owner");
+        Assert.Equal(BatchDocumentState.Skipped, reloaded.Current!.Documents[0].State);
+        var changed = new ScanBatchWorkflow(store, new Processor());
+        await changed.LoadAsync(new(session, [pages[0] with { RotationDegrees = 90 }, pages[1]]), "owner");
+        Assert.Equal(BatchDocumentState.Pending, changed.Current!.Documents[0].State);
+    }
+
+    [Fact]
+    public async Task SkipCannotInterruptActiveUpload()
+    {
+        var processor = new BlockingProcessor(); var workflow = new ScanBatchWorkflow(new Store(), processor);
+        await workflow.LoadAsync(new(Guid.NewGuid(), Pages(1)), "owner");
+        var id = workflow.Current!.Documents[0].Id;
+        await workflow.CreatePdfAsync(id);
+        var upload = workflow.UploadAsync(id);
+        await processor.Started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await workflow.SkipAsync(id);
+        Assert.Equal(BatchDocumentState.Uploading, workflow.Current!.Documents[0].State);
+        processor.Release.SetResult();
+        await upload;
+        Assert.Equal(BatchDocumentState.Uploaded, workflow.Current.Documents[0].State);
+    }
+
     private sealed class BlockingProcessor : IScanBatchProcessor
     {
         public TaskCompletionSource Started { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
